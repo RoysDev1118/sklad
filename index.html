@@ -222,7 +222,7 @@
 
     </div> <!-- Конец #authorizedWorkspace -->
 
-    <button type="button" id="versionTagBtn" class="version-tag">сборка: 1.7.4 (Mobile Button 4-Tap Fix)</button>
+    <button type="button" id="versionTagBtn" class="version-tag">сборка: 1.7.5 (Hybrid Lock Badge & Enter Search)</button>
     <div id="changelogDrawer" class="changelog-drawer">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid #e5e5ea;">
             <strong style="font-size: 13px; color: #1c1c1e;">📜 История развития проекта</strong>
@@ -1539,21 +1539,33 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                             </div>`;
                     } else {
                         const item = itemsInCell[0];
+                        const isLocked = item.status === 'locked';
                         let skuHtml = item.sku && item.sku !== '0' && item.sku.trim() !== '' 
                             ? `<span class="sku-badge">${item.sku}</span>` 
                             : '<span class="sku-none">без артикула</span>';
                         const displayUnit = item.unit ? item.unit : 'шт.';
-                        const cardStyle = hasDefect 
-                            ? 'border-left-color: #ef4444; background-color: #fef2f2;' 
-                            : (hasQuarantine ? 'border-left-color: #eab308; background-color: #fefce8;' : 'border-left-color: #34c759;');
+                        
+                        let cardStyle = 'border-left-color: #34c759;';
+                        if (isLocked) {
+                            cardStyle = 'border-left-color: #ef4444; background-color: #fff5f5;';
+                        } else if (hasDefect) {
+                            cardStyle = 'border-left-color: #ef4444; background-color: #fef2f2;';
+                        } else if (hasQuarantine) {
+                            cardStyle = 'border-left-color: #eab308; background-color: #fefce8;';
+                        }
+
+                        const lockedBadgeHtml = isLocked 
+                            ? '<div><span class="quality-badge defect">⛔ БЛОКИРОВАН (В работе)</span></div>' 
+                            : '';
 
                         htmlCard = `
                             <div class="result-card" style="${cardStyle}">
+                                ${lockedBadgeHtml}
                                 ${qBadge ? '<div>' + qBadge + '</div>' : ''}
                                 <div class="result-item" style="font-size: 16px; color: #34c759;"><strong>📍 Адрес хранения:</strong> <span>${item.address}</span></div>
                                 <div class="result-item"><strong>Артикул:</strong> ${skuHtml}</div>
                                 <div class="result-item"><strong>Наименование:</strong> <span style="font-weight: 500;">${item.title}</span></div>
-                                <div class="result-item"><strong>Количество:</strong> <span>${item.quantity !== null ? item.quantity : 0} ${displayUnit}</span></div>
+                                <div class="result-item"><strong>Количество:</strong> <span style="${isLocked ? 'color: #dc2626; font-weight: bold;' : ''}">${item.quantity !== null ? item.quantity : 0} ${displayUnit}</span></div>
                                 <div class="result-item"><strong>Назначение:</strong> <span>${item.purpose || '—'}</span></div>
                                 <div class="result-item"><strong>Дата производства:</strong> <span>${item.production_date || '—'}</span></div>
                             </div>`;
@@ -1609,10 +1621,14 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                             : '<span class="sku-none">без артикула</span>';
                         const displayUnit = currentItem.unit ? currentItem.unit : 'шт.';
                         const qStatus = normalizeQualityStatus(currentItem.quality_status);
+                        const isLocked = currentItem.status === 'locked';
                         
                         let qBadge = '';
                         let cardStyle = 'border-left-color: #34c759;';
-                        if (qStatus === 'Брак') {
+                        if (isLocked) {
+                            qBadge = '<div><span class="quality-badge defect">⛔ БЛОКИРОВАН (В работе)</span></div>';
+                            cardStyle = 'border-left-color: #ef4444; background-color: #fff5f5;';
+                        } else if (qStatus === 'Брак') {
                             qBadge = '<div><span class="quality-badge defect">🛑 СТАТУС: БРАК</span></div>';
                             cardStyle = 'border-left-color: #ef4444; background-color: #fef2f2;';
                         } else if (qStatus === 'Карантин') {
@@ -1626,7 +1642,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                                 <div class="result-item" style="font-size: 16px; color: #34c759;"><strong>📍 Адрес хранения:</strong> <span>${currentItem.address}</span></div>
                                 <div class="result-item"><strong>Артикул:</strong> ${skuHtml}</div>
                                 <div class="result-item"><strong>Наименование:</strong> <span style="font-weight: 500;">${currentItem.title}</span></div>
-                                <div class="result-item"><strong>Количество:</strong> <span>${currentItem.quantity !== null ? currentItem.quantity : 0} ${displayUnit}</span></div>
+                                <div class="result-item"><strong>Количество:</strong> <span style="${isLocked ? 'color: #dc2626; font-weight: bold;' : ''}">${currentItem.quantity !== null ? currentItem.quantity : 0} ${displayUnit}</span></div>
                                 <div class="result-item"><strong>Назначение:</strong> <span>${currentItem.purpose || '—'}</span></div>
                                 <div class="result-item"><strong>Дата производства:</strong> <span>${currentItem.production_date || '—'}</span></div>
                             </div>`;
@@ -2871,6 +2887,12 @@ function showChangelogDrawer() {
         }
     });
 })();
+    document.getElementById('addressInput').addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            triggerManualSearch();
+        }
+    });
 </script>
 </body>
 </html>
