@@ -222,7 +222,7 @@
 
     </div> <!-- Конец #authorizedWorkspace -->
 
-    <button type="button" id="versionTagBtn" class="version-tag">сборка: 1.7.5 (Hybrid Lock Badge & Enter Search)</button>
+    <button type="button" id="versionTagBtn" class="version-tag">сборка: 1.7.6 (Night Shifts & Reach Alerts Fix)</button>
     <div id="changelogDrawer" class="changelog-drawer">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid #e5e5ea;">
             <strong style="font-size: 13px; color: #1c1c1e;">📜 История развития проекта</strong>
@@ -256,6 +256,7 @@
     let chatIntervalId = null;
     let pcLinkIntervalId = null;
     let lastSeenMessageId = parseInt(localStorage.getItem('wms_last_msg_id') || '0', 10);
+    let lastSoundedMessageId = lastSeenMessageId;
     let isClaimProcessing = false;
     let isDemoMode = false;
     let guestVideoStream = null;
@@ -894,8 +895,37 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
         showError(`Отфильтрован неизвестный штрихкод (Мусор): "${rawValue}"`);
         playErrorBeep();
     }
+    // ХЕЛПЕРЫ МОСКОВСКОГО ВРЕМЕНИ (Europe/Moscow) ДЛЯ УЧЕТА СМЕН
+    function getMoscowNowParts() {
+        const now = new Date();
+        const formatter = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Europe/Moscow',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false
+        });
+        const parts = formatter.formatToParts(now);
+        const map = {};
+        parts.forEach(p => { map[p.type] = p.value; });
+        const hour = map.hour === '24' ? '00' : map.hour;
+        const dateStr = `${map.year}-${map.month}-${map.day}`;
+        const timeStr = `${hour}:${map.minute}:${map.second}`;
+        const timestamp = Date.parse(`${dateStr}T${timeStr}+03:00`);
+        return { dateStr, timeStr, timestamp };
+    }
+
+    function parseMoscowTimestamp(dateStr, timeStr) {
+        if (!dateStr || !timeStr) return NaN;
+        const cleanTime = timeStr.length === 5 ? `${timeStr}:00` : timeStr.substring(0, 8);
+        return Date.parse(`${dateStr}T${cleanTime}+03:00`);
+    }
 
     // ДИСЦИПЛИНАРНЫЙ АЛГОРИТМ УЧЕТА РАБОЧИХ СМЕН
+    // ДИСЦИПЛИНАРНЫЙ АЛГОРИТМ УЧЕТА РАБОЧИХ СМЕН (С НОЧНЫМИ СМЕНАМИ И ДВОЙНЫМ СКАНОМ <= 3 МИН)
     async function executeTimeTrackingDoorLogic(doorKey) {
         if (!currentPicker) {
             showError("Вход на склад по QR доступен только зарегистрированным устройствам!");
@@ -904,23 +934,78 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
         }
 
         try {
-            const todayStr = new Date().toISOString().split('T')[0];
+            const mskNow = getMoscowNowParts();
+            const todayStr = mskNow.dateStr;
+            const nowTimeStr = mskNow.timeStr;
+            const nowTs = mskNow.timestamp;
             const savedToken = localStorage.getItem('wms_secure_token');
 
-            // КРИТИЧЕСКОЕ ОБНОВЛЕНИЕ: Перед действием всегда берем актуальный статус из базы данных!
+            // Берем актуальный статус сотрудника из базы данных
             const statusResponse = await fetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?device_token=eq.${encodeURIComponent(savedToken)}`, {
                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
             });
             const statusData = await statusResponse.json();
             
             if (statusData && statusData.length > 0) {
-                // Синхронизируем локальный статус с базой данных на случай, если была переустановка
                 pickerStatus = statusData[0].status || "отдыхаю";
                 currentRole = statusData[0].role || "Кладовщик";
             }
 
+            const MAX_SHIFT_MS = 20 * 60 * 60 * 1000; // 20 часов
+            const DOUBLE_SCAN_WINDOW_MS = 3 * 60 * 1000; // 3 минуты
+
             if (pickerStatus === "отдыхаю") {
-                // ОТКРЫТИЕ СМЕНЫ
+                // ПРОВЕРКА НА ДВОЙНОЙ СКАН (<= 3 МИН ПОСЛЕ ЗАКРЫТИЯ СВЕРХДЛИННОЙ СМЕНЫ)
+                let newShiftStartTime = nowTimeStr;
+                let autoClosedMsg = "";
+
+                const lastClosedRes = await fetch(`${SUPABASE_URL}/rest/v1/time_pickers?picker_name=eq.${encodeURIComponent(currentPicker)}&time_end=not.is.null&order=id.desc&limit=1`, {
+                    headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
+                });
+                const lastClosedRows = await lastClosedRes.json();
+
+                if (lastClosedRows && lastClosedRows.length > 0) {
+                    const prevShift = lastClosedRows[0];
+                    const prevStartTs = parseMoscowTimestamp(prevShift.date_work, prevShift.time_start);
+                    // Время первого скана могло быть до или после полуночи относительно date_work
+                    let prevEndTs = parseMoscowTimestamp(prevShift.date_work, prevShift.time_end);
+                    if (!isNaN(prevStartTs) && !isNaN(prevEndTs) && prevEndTs < prevStartTs) {
+                        prevEndTs += 24 * 60 * 60 * 1000;
+                    }
+                    // Сравниваем момент первого скана с текущим временем (учитывая границу полуночи)
+                    let firstScanTs = parseMoscowTimestamp(todayStr, prevShift.time_end);
+                    if (!isNaN(firstScanTs) && firstScanTs > nowTs) {
+                        firstScanTs -= 24 * 60 * 60 * 1000;
+                    }
+
+                    const sinceFirstScanMs = nowTs - firstScanTs;
+                    const prevDurationMs = (!isNaN(prevStartTs) && !isNaN(firstScanTs)) ? (firstScanTs - prevStartTs) : 0;
+
+                    if (sinceFirstScanMs >= 0 && sinceFirstScanMs <= DOUBLE_SCAN_WINDOW_MS && prevDurationMs > MAX_SHIFT_MS) {
+                        // Первый скан был приходом на новую смену! Откатываем вчерашнюю в автозакрытие
+                        const isEveningStart = String(prevShift.time_start || "").substring(0, 8) >= "17:30:00";
+                        const autoEndTime = isEveningStart ? "08:00:00" : "18:00:00";
+                        newShiftStartTime = prevShift.time_end; // Открываем новую смену по времени 1-го скана
+
+                        await fetch(`${SUPABASE_URL}/rest/v1/time_pickers?id=eq.${prevShift.id}`, {
+                            method: 'PATCH',
+                            headers: {
+                                'apikey': SUPABASE_KEY,
+                                'Authorization': `Bearer ${SUPABASE_KEY}`,
+                                'Content-Type': 'application/json',
+                                'Prefer': 'return=minimal'
+                            },
+                            body: JSON.stringify({
+                                time_end: autoEndTime,
+                                is_auto: true
+                            })
+                        });
+
+                        autoClosedMsg = `\n⚠️ Прошлая незакрытая смена закрыта автоматически (${autoEndTime.substring(0, 5)}).`;
+                    }
+                }
+
+                // ОТКРЫТИЕ НОВОЙ СМЕНЫ
                 const responseInsert = await fetch(`${SUPABASE_URL}/rest/v1/time_pickers`, {
                     method: 'POST',
                     headers: {
@@ -932,7 +1017,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                     body: JSON.stringify({
                         picker_name: currentPicker,
                         date_work: todayStr,
-                        time_start: new Date().toLocaleTimeString('ru-RU', { hour12: false }),
+                        time_start: newShiftStartTime,
                         is_auto: false
                     })
                 });
@@ -943,20 +1028,22 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                 pickerStatus = "работаю";
                 updateAuthUiVisuals();
                 triggerVibration(100);
-                alert(`🎯 Смена успешно ОТКРЫТА. Приятной работы, ${currentPicker}!`);
+                alert(`🎯 Смена ОТКРЫТА с ${newShiftStartTime.substring(0, 5)}. Приятной работы, ${currentPicker}!${autoClosedMsg}`);
 
             } else if (pickerStatus === "работаю") {
-                // ЗАКРЫТИЕ СМЕНЫ
-                const responseCheck = await fetch(`${SUPABASE_URL}/rest/v1/time_pickers?picker_name=eq.${encodeURIComponent(currentPicker)}&date_work=eq.${todayStr}`, {
+                // ЗАКРЫТИЕ СМЕНЫ: Ищем последнюю незакрытую смену независимо от даты (поддержка ночных смен)
+                const responseOpen = await fetch(`${SUPABASE_URL}/rest/v1/time_pickers?picker_name=eq.${encodeURIComponent(currentPicker)}&time_end=is.null&order=id.desc&limit=1`, {
                     headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
                 });
-                const todayRecords = await responseCheck.json();
+                const openRecords = await responseOpen.json();
 
-                if (todayRecords && todayRecords.length > 0) {
-                    const activeShift = todayRecords.find(r => !r.time_end);
-                    const shiftId = activeShift ? activeShift.id : todayRecords[todayRecords.length - 1].id;
+                if (openRecords && openRecords.length > 0) {
+                    const activeShift = openRecords[0];
+                    const shiftStartTs = parseMoscowTimestamp(activeShift.date_work, activeShift.time_start);
+                    const durationMs = !isNaN(shiftStartTs) ? (nowTs - shiftStartTs) : 0;
+                    const isOverLimit = durationMs > MAX_SHIFT_MS;
 
-                    const responseUpdate = await fetch(`${SUPABASE_URL}/rest/v1/time_pickers?id=eq.${shiftId}`, {
+                    const responseUpdate = await fetch(`${SUPABASE_URL}/rest/v1/time_pickers?id=eq.${activeShift.id}`, {
                         method: 'PATCH',
                         headers: {
                             'apikey': SUPABASE_KEY,
@@ -965,7 +1052,8 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                             'Prefer': 'return=minimal'
                         },
                         body: JSON.stringify({
-                            time_end: new Date().toLocaleTimeString('ru-RU', { hour12: false })
+                            time_end: nowTimeStr,
+                            is_auto: isOverLimit
                         })
                     });
 
@@ -975,32 +1063,29 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                     pickerStatus = "отдыхаю";
                     updateAuthUiVisuals();
                     clearSearchResults();
-                    triggerVibration(100);
-                    alert(`🚪 Смена успешно ЗАКРЫТА. Хорошего отдыха, ${currentPicker}!`);
 
-                } else {
-                    // КЕЙС Б2: Сотрудник забыл отметиться в прошлый рабочий день!
-                    const responseLastOpen = await fetch(`${SUPABASE_URL}/rest/v1/time_pickers?picker_name=eq.${encodeURIComponent(currentPicker)}&time_end=is.null&order=id.desc&limit=1`, {
-                        headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
-                    });
-                    const lastOpenRecords = await responseLastOpen.json();
-
-                    if (lastOpenRecords && lastOpenRecords.length > 0) {
-                        const oldShift = lastOpenRecords[0];
-                        await fetch(`${SUPABASE_URL}/rest/v1/time_pickers?id=eq.${oldShift.id}`, {
-                            method: 'PATCH',
-                            headers: {
-                                'apikey': SUPABASE_KEY,
-                                'Authorization': `Bearer ${SUPABASE_KEY}`,
-                                'Content-Type': 'application/json',
-                                'Prefer': 'return=minimal'
-                            },
-                            body: JSON.stringify({
-                                time_end: "18:00:00",
-                                is_auto: true
-                            })
-                        });
+                    if (isOverLimit) {
+                        triggerVibration(400);
+                        playErrorBeep();
+                        alert(`⚠️ Смена закрыта (${nowTimeStr.substring(0, 5)}), но её длительность превысила 20 часов.\n\nЕсли вы сейчас пришли на НОВУЮ смену (а прошлую забыли закрыть) — отсканируйте QR на двери ещё раз в течение 3 минут!`);
+                    } else {
+                        triggerVibration(100);
+                        alert(`🚪 Смена успешно ЗАКРЫТА (${nowTimeStr.substring(0, 5)}). Хорошего отдыха, ${currentPicker}!`);
                     }
+                } else {
+                    // Защита на случай рассинхрона статуса (если открытой записи в БД уже нет)
+                    await updateEmployeeStatusInDb("отдыхаю");
+                    pickerStatus = "отдыхаю";
+                    updateAuthUiVisuals();
+                    clearSearchResults();
+                    triggerVibration(200);
+                    alert(`ℹ️ Открытая смена не найдена, статус переведён в «ОТДЫХАЮ». Отсканируйте QR ещё раз для начала новой смены.`);
+                }
+            }
+        } catch (err) {
+            alert("Критическая ошибка модуля смен: " + err.message);
+        }
+    }
 
                     await updateEmployeeStatusInDb("отдыхаю");
                     pickerStatus = "отдыхаю";
@@ -2615,7 +2700,8 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
 
         if (foreignUnread.length > 0) {
             var maxForeignId = Math.max.apply(Math, foreignUnread.map(function(m) { return m.id; }));
-            if (maxForeignId > lastSeenMessageId) {
+            if (maxForeignId > lastSoundedMessageId) {
+                lastSoundedMessageId = maxForeignId;
                 playNotificationSound();
 
                 const isDesktop = (window.innerWidth > 768);
@@ -2628,11 +2714,11 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                         });
                     }
                 }
+            }
 
+            if (activeTab === 'chat') {
                 lastSeenMessageId = maxIdInList;
-                if (activeTab === 'chat') {
-                    localStorage.setItem('wms_last_msg_id', maxIdInList);
-                }
+                localStorage.setItem('wms_last_msg_id', maxIdInList);
             }
         }
 
@@ -2751,13 +2837,20 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
 
     function getChatTimeLimitIso() {
         if (currentRole === 'Кладовщик' || currentRole === 'Карщик') {
-            const startOfDay = new Date();
-            startOfDay.setHours(0, 0, 0, 0);
-            return startOfDay.toISOString();
+            // Последние 24 часа, чтобы заявки ночной смены через полночь не исчезали
+            return new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
         }
         // Для Оператора и ЗавСклада — последние 72 часа (захватывает выходные)
         return new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString();
     }
+
+    // Мгновенная проверка новых заявок и сообщений при разблокировке экрана / возврате в PWA
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && currentPicker && !isDemoMode) {
+            fetchNewMessages();
+            if (typeof loadReachTasks === 'function') loadReachTasks();
+        }
+    });
 
 
 // === ЛОГИКА УСТАНОВКИ PWA ПРИЛОЖЕНИЯ ===
