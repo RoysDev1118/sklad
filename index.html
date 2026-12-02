@@ -924,7 +924,6 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
         return Date.parse(`${dateStr}T${cleanTime}+03:00`);
     }
 
-    // ДИСЦИПЛИНАРНЫЙ АЛГОРИТМ УЧЕТА РАБОЧИХ СМЕН
     // ДИСЦИПЛИНАРНЫЙ АЛГОРИТМ УЧЕТА РАБОЧИХ СМЕН (С НОЧНЫМИ СМЕНАМИ И ДВОЙНЫМ СКАНОМ <= 3 МИН)
     async function executeTimeTrackingDoorLogic(doorKey) {
         if (!currentPicker) {
@@ -1087,23 +1086,6 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
         }
     }
 
-                    await updateEmployeeStatusInDb("отдыхаю");
-                    pickerStatus = "отдыхаю";
-                    updateAuthUiVisuals();
-                    clearSearchResults();                    
-                    triggerVibration(400);
-                    playErrorBeep();
-                    
-                    alert(`⚠️ ВНИМАНИЕ!
-Так как в прошлую рабочую смену ты не отметился на выход, система закрыла её автоматически по графику (18:00).
-
-Новая смена НЕ открыта! Просканируй QR на двери еще раз, чтобы начать сегодняшний день.`);
-                }
-            }
-        } catch (err) {
-            alert("Критическая ошибка модуля смен: " + err.message);
-        }
-    }
     async function updateEmployeeStatusInDb(newStatus) {
         const savedToken = localStorage.getItem('wms_secure_token');
         try {
