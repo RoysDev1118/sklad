@@ -1,8 +1,9 @@
-const CACHE_NAME = 'wms-app-cache-v1.7.6';
+const CACHE_NAME = 'wms-app-cache-v1.8.0';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
     './changelog.js',
+    './address-drum.js',
     './manifest.json',
     './icon.png'
 ];
