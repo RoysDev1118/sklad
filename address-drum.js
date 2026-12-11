@@ -5,21 +5,27 @@
 (function () {
     'use strict';
 
+    function range(start, end) {
+        const res = new Array();
+        for (let i = start; i <= end; i++) res.push(i);
+        return res;
+    }
+
     // Конфигурация режима «Умный» (архитектура готова к расширению до «Гений»)
     const DRUM_CONFIG = {
         mode: 'smart', // 'smart' | 'genius'
-        racks:,
-        tens:,
-        units:,
-        tiers:,
+        racks: range(1, 9),
+        tens: range(0, 4),
+        units: range(0, 9),
+        tiers: range(1, 5),
         // Карта исключений для будущего режима «Гений»
-        // Пример: { '1': { tiers: [1, 2, 3, 4] }, '2-4': { units: [0] } }
+        // Пример: { '1': { tiers: range(1, 4) }, '2-4': { units: range(0, 0) } }
         geniusRules: {}
     };
 
     const state = {
         isOpen: false,
-        digits:, // [стеллаж, десятки, единицы, ярус]
+        digits: '1,0,1,1'.split(',').map(Number), // [стеллаж, десятки, единицы, ярус]
         isXX: false,
         activeSlot: 0,
         onConfirm: null
@@ -59,7 +65,7 @@
         if (slotIndex === 1) return DRUM_CONFIG.tens;
         if (slotIndex === 2) return DRUM_CONFIG.units;
         if (slotIndex === 3) return DRUM_CONFIG.tiers;
-        return;
+        return new Array();
     }
 
     // Автокоррекция невалидных соседних слотов при изменении ведущего окна
@@ -68,7 +74,6 @@
             if (state.isXX && (i === 1 || i === 2)) continue;
             const allowed = getAllowedValues(i, state.digits);
             if (!allowed.includes(state.digits[i])) {
-                // Подбираем ближайшее допустимое значение
                 const currentVal = state.digits[i];
                 state.digits[i] = allowed.reduce((prev, curr) =>
                     Math.abs(curr - currentVal) < Math.abs(prev - currentVal) ? curr : prev
