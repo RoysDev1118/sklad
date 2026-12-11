@@ -7,6 +7,7 @@
     <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/davidshimjs-qrcodejs@0.0.2/qrcode.min.js"></script>
 	<script src="changelog.js"></script>
+	<script src="address-drum.js"></script>
 <!-- Связь с манифестом PWA -->
 <link rel="manifest" href="manifest.json">
 <!-- Цвет статус-бара на iOS -->
@@ -34,6 +35,14 @@
 
         input { width: 100%; padding: 14px; border: 1px solid #c7c7cc; border-radius: 8px; font-size: 18px; margin-bottom: 15px; outline: none; text-align: center; letter-spacing: 2px; }
         input:focus { border-color: #007aff; }
+        .search-input-group { display: flex; align-items: stretch; width: 100%; border: 1px solid #c7c7cc; border-radius: 8px; background: #ffffff; overflow: hidden; margin-bottom: 15px; transition: border-color 0.2s, box-shadow 0.2s; }
+        .search-input-group:focus-within { border-color: #007aff; box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.12); }
+        .search-input-group input { flex: 1; min-width: 0; border: none; border-radius: 0; margin-bottom: 0; padding: 14px 6px; background: transparent; }
+        .input-side-btn { width: 48px; border: none; background: #f2f2f7; color: #1c1c1e; font-size: 18px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: background-color 0.15s; user-select: none; }
+        .input-side-btn:active { background: #e5e5ea; }
+        .input-side-btn.hash-btn { border-right: 1px solid #d1d1d6; color: #5856d6; }
+        .input-side-btn.hash-btn.is-active { background: #5856d6; color: #ffffff; }
+        .input-side-btn.drum-btn { border-left: 1px solid #d1d1d6; background: #fffbeb; color: #b45309; }
         .search-btn { width: 100%; padding: 14px; background-color: #007aff; border: none; border-radius: 8px; color: white; font-size: 16px; font-weight: bold; cursor: pointer; }
         
         .address-header { margin-top: 20px; font-size: 18px; color: #1c1c1e; font-weight: bold; text-align: center; display: none; }
@@ -132,7 +141,11 @@
 
         <div class="divider">или введите вручную</div>
 
-        <input type="text" id="addressInput" placeholder="1012 или 1-01-2" autocomplete="off">
+        <div class="search-input-group">
+            <button type="button" id="toggleHashBtn" class="input-side-btn hash-btn" onclick="toggleHashPrefix()" title="Поиск по артикулу (#)">#</button>
+            <input type="text" id="addressInput" placeholder="1012 или 1-01-2" autocomplete="off">
+            <button type="button" id="openDrumBtn" class="input-side-btn drum-btn" onclick="openAddressDrumModal()" title="Выбрать ячейку барабаном">🎰</button>
+        </div>
         <button class="search-btn" onclick="triggerManualSearch()">Найти данные</button>
 
         <div id="qualityModeIndicator" class="quality-mode-indicator">⚠️ Режим: с Браком и Карантином</div>
@@ -222,7 +235,7 @@
 
     </div> <!-- Конец #authorizedWorkspace -->
 
-    <button type="button" id="versionTagBtn" class="version-tag">сборка: 1.7.6 (Night Shifts & Reach Alerts Fix)</button>
+     <button type="button" id="versionTagBtn" class="version-tag">сборка: 1.8.0 (Address Drum & Quick Input)</button>
     <div id="changelogDrawer" class="changelog-drawer">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid #e5e5ea;">
             <strong style="font-size: 13px; color: #1c1c1e;">📜 История развития проекта</strong>
@@ -709,8 +722,46 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
         if (qrContainer) qrContainer.style.display = "none";
         if (linkPcBtn && !currentPicker) linkPcBtn.style.display = "block";
     }
+    function syncHashBtnState() {
+        const input = document.getElementById('addressInput');
+        const btn = document.getElementById('toggleHashBtn');
+        if (!input || !btn) return;
+        btn.classList.toggle('is-active', input.value.trim().startsWith('#'));
+    }
+
+    function toggleHashPrefix() {
+        const input = document.getElementById('addressInput');
+        if (!input) return;
+        triggerVibration(30);
+        const val = input.value;
+        if (val.startsWith('#')) {
+            input.value = val.slice(1);
+        } else {
+            input.value = '#' + val;
+        }
+        syncHashBtnState();
+        input.focus();
+    }
+
+    function openAddressDrumModal() {
+        triggerVibration(30);
+        const input = document.getElementById('addressInput');
+        if (!window.AddressDrum) {
+            showError("Модуль «Барабан» не загружен. Обновите страницу.");
+            return;
+        }
+        window.AddressDrum.open(input ? input.value : '', (selectedAddress) => {
+            if (input) {
+                input.value = selectedAddress;
+                syncHashBtnState();
+            }
+            triggerManualSearch();
+        });
+    }
+
     function triggerManualSearch() {
         triggerVibration(50);
+        syncHashBtnState();
         searchAddress();
     }
 
@@ -2962,7 +3013,9 @@ function showChangelogDrawer() {
         }
     });
 })();
-    document.getElementById('addressInput').addEventListener('keydown', function(e) {
+    const addressInputEl = document.getElementById('addressInput');
+    addressInputEl.addEventListener('input', syncHashBtnState);
+    addressInputEl.addEventListener('keydown', function(e) {
         if (e.key === 'Enter') {
             e.preventDefault();
             triggerManualSearch();
