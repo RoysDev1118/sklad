@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wms-app-cache-v1.8.0';
+const CACHE_NAME = 'wms-app-cache-v1.9.0';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
@@ -38,8 +38,8 @@ self.addEventListener('activate', (event) => {
 
 // 3. Перехват запросов: для HTML/JS всегда идем сначала в сеть (Network First)
 self.addEventListener('fetch', (event) => {
-    // Запросы к API Supabase не кэшируем, пропускаем напрямую в сеть
-    if (event.request.url.includes('supabase.co')) {
+    // Запросы к API Supabase и прокси Google не кэшируем, пропускаем напрямую в сеть
+    if (event.request.url.includes('supabase.co') || event.request.url.includes('google.com') || event.request.url.includes('googleusercontent.com')) {
         return;
     }
 
