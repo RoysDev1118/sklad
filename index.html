@@ -260,6 +260,9 @@
 <script>
     const SUPABASE_URL = "https://qxpnzaokqdctnfiqrrvx.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF4cG56YW9rcWRjdG5maXFycnZ4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA0MzA1OTAsImV4cCI6MjEwNjAwNjU5MH0.F8Or6x0QaghtTd4I_CZZA1LkXkgGYrbDraDmudQCEAc";
+    const GAS_PROXY_URL = "https://script.google.com/macros/s/AKfycbx5aGuIdOg07VV1vih2To3__sAm264vwwaYu-jWW3zs_e1S-iY8iAeLGKUXEJTgtWw/exec";
+    let lastConnectionRoute = null; // 'direct' | 'proxy' | 'switching'
+    let currentMetaBaseHtml = "Загрузка данных об актуальности базы...";
     
     let videoStream = null;
     let currentPicker = null; 
@@ -412,15 +415,98 @@
             alert(isDesktop ? "Компьютер переведен в режим просмотра." : "Устройство успешно переведено в режим просмотра.");
         }
     }
-    // Вспомогательный fetch с таймаутом (чтобы на плохом LTE не зависал весь интерфейс)
-    async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
-        const controller = new AbortController();
-        const timerId = setTimeout(() => controller.abort(), timeoutMs);
-        try {
-            return await fetch(url, { ...options, signal: controller.signal });
-        } finally {
-            clearTimeout(timerId);
+    function updateRouteIndicator(route) {
+        lastConnectionRoute = route;
+        const metaBar = document.getElementById('metaSyncBar');
+        if (!metaBar) return;
+
+        let routeHtml = '';
+        if (route === 'direct') {
+            routeHtml = ' | <span style="color:#248a3d; font-weight:700;" title="Прямое соединение с сервером">⚡ Прямой</span>';
+        } else if (route === 'proxy') {
+            routeHtml = ' | <span style="color:#007aff; font-weight:700;" title="Соединение через резервный прокси Google">🛡️ Прокси</span>';
+        } else if (route === 'switching') {
+            routeHtml = ' | <span style="color:#d97706; font-weight:700;">⏳ Прокси...</span>';
         }
+
+        metaBar.innerHTML = currentMetaBaseHtml + routeHtml;
+    }
+
+    // Гибридный запрос: сначала 3 сек напрямую в СПБ, при сбое — автоматически через Google Apps Script
+    async function supabaseFetch(url, options = {}, directTimeoutMs = 3000, proxyTimeoutMs = 12000) {
+        // 1. Попытка №1: Прямой быстрый запрос
+        const directController = new AbortController();
+        const directTimer = setTimeout(() => directController.abort(), directTimeoutMs);
+
+        try {
+            const directRes = await fetch(url, { ...options, signal: directController.signal });
+            clearTimeout(directTimer);
+            updateRouteIndicator('direct');
+            return directRes;
+        } catch (directErr) {
+            clearTimeout(directTimer);
+            // Прямой канал не ответил или оборвался — уходим на резервный прокси
+        }
+
+        if (!GAS_PROXY_URL || GAS_PROXY_URL.includes("ВСТАВЬТЕ_СЮДА")) {
+            throw new Error("Прямая связь с базой недоступна, а прокси Google не настроен.");
+        }
+
+        updateRouteIndicator('switching');
+
+        const path = url.replace(SUPABASE_URL, "");
+        const method = (options.method || "GET").toUpperCase();
+        const prefer = (options.headers && options.headers["Prefer"]) ? options.headers["Prefer"] : "";
+        const proxyTarget = `${GAS_PROXY_URL}?path=${encodeURIComponent(path)}&method=${encodeURIComponent(method)}${prefer ? `&prefer=${encodeURIComponent(prefer)}` : ""}`;
+
+        const proxyOptions = {
+            method: method === "GET" ? "GET" : "POST",
+            redirect: "follow"
+        };
+
+        if (method !== "GET" && options.body) {
+            proxyOptions.headers = { "Content-Type": "text/plain;charset=utf-8" };
+            proxyOptions.body = options.body;
+        }
+
+        // 2. Попытка №2: Через прокси Google (до 2 попыток на случай сбоя сети)
+        let lastProxyErr = null;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+            const proxyController = new AbortController();
+            const proxyTimer = setTimeout(() => proxyController.abort(), proxyTimeoutMs);
+
+            try {
+                const rawRes = await fetch(proxyTarget, { ...proxyOptions, signal: proxyController.signal });
+                clearTimeout(proxyTimer);
+                const rawText = await rawRes.text();
+
+                // Проверяем, не завернул ли Google-скрипт ошибку Supabase (4xx / 5xx)
+                let parsed = null;
+                try { parsed = JSON.parse(rawText); } catch (_) {}
+
+                if (parsed && parsed.__proxy_error) {
+                    updateRouteIndicator('proxy');
+                    return new Response(parsed.body || "", {
+                        status: parsed.status || 500,
+                        headers: { "Content-Type": "application/json" }
+                    });
+                }
+
+                updateRouteIndicator('proxy');
+                return new Response(rawText, {
+                    status: rawRes.status,
+                    headers: { "Content-Type": "application/json" }
+                });
+            } catch (proxyErr) {
+                clearTimeout(proxyTimer);
+                lastProxyErr = proxyErr;
+                if (attempt < 2) {
+                    await new Promise(r => setTimeout(r, 600));
+                }
+            }
+        }
+
+        throw new Error("Нет связи с сервером ни напрямую, ни через резервный канал.");
     }
 
     // ИНИЦИАЛИЗАЦИЯ СТРАНИЦЫ: ПАРАЛЛЕЛЬНАЯ ЗАГРУЗКА МЕТАДАННЫХ И АВТОРИЗАЦИИ
@@ -437,25 +523,25 @@
 
     // Шаг 1: Загрузка даты актуальности остатков
     async function loadMetaSyncData() {
-        const metaBar = document.getElementById('metaSyncBar');
         try {
-            const response = await fetchWithTimeout(`${SUPABASE_URL}/rest/v1/sync_meta?id=eq.1`, {
+            const response = await supabaseFetch(`${SUPABASE_URL}/rest/v1/sync_meta?id=eq.1`, {
                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
-            }, 8000);
+            });
             const data = await response.json();
             if (data && data.length > 0) {
                 const meta = data[0];
                 const dateObj = new Date(meta.date_load);
                 const formattedDate = dateObj.toLocaleDateString('ru-RU',{ timeZone: 'UTC' }) + ' ' + 
                                       dateObj.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC'});
-                metaBar.innerHTML = `База от: <strong>${formattedDate}</strong> | Файл: <strong>${meta.name_nsgp}</strong>`;
+                currentMetaBaseHtml = `База от: <strong>${formattedDate}</strong> | Файл: <strong>${meta.name_nsgp}</strong>`;
             } else {
-                metaBar.innerText = "Данные об актуальности базы отсутствуют.";
+                currentMetaBaseHtml = "Данные об актуальности базы отсутствуют.";
             }
         } catch (err) {
             console.error("Ошибка загрузки метаданных:", err);
-            metaBar.innerText = "Не удалось загрузить время актуальности базы.";
+            currentMetaBaseHtml = "Не удалось загрузить время актуальности базы.";
         }
+        updateRouteIndicator(lastConnectionRoute);
     }
 
     // Шаг 2: Авторизация по токену и получение рабочего статуса
@@ -480,9 +566,10 @@
         }
 
         try {
-            const response = await fetchWithTimeout(`${SUPABASE_URL}/rest/v1/allowed_pickers?device_token=eq.${encodeURIComponent(savedToken)}&is_active=eq.true`, {
+            const response = await supabaseFetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?device_token=eq.${encodeURIComponent(savedToken)}&is_active=eq.true`, {
                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
-            }, 8000);
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const data = await response.json();
 
             if (data && data.length > 0) {
@@ -498,8 +585,15 @@
                 setViewingMode();
             }
         } catch (err) {
-            console.error("Ошибка авто-авторизации:", err);
-            setViewingMode();
+            // При потере интернета НЕ выкидываем в экран неавторизованного пользователя
+            console.error("Сетевая ошибка авто-авторизации:", err);
+            const statusText = document.getElementById('authStatusText');
+            const statusBar = document.getElementById('secureAuthBar');
+            if (statusText && statusBar) {
+                statusText.innerHTML = `⚠️ Нет связи с базой <button onclick="checkDeviceAuthorization()" style="margin-left:6px; padding:3px 8px; background:#007aff; color:white; border:none; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">🔄 Повторить</button>`;
+                statusBar.style.backgroundColor = "#fff3cd";
+                statusText.style.color = "#856404";
+            }
         }
     }
 
@@ -691,7 +785,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
         if (pcLinkIntervalId) clearInterval(pcLinkIntervalId);
         pcLinkIntervalId = setInterval(async () => {
             try {
-                const response = await fetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?desktop_session_id=eq.${sessionId}&is_active=eq.true`, {
+                const response = await supabaseFetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?desktop_session_id=eq.${sessionId}&is_active=eq.true`, {
                     headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
                 });
                 const data = await response.json();
@@ -882,7 +976,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
             if (confirm(`Авторизовать компьютер под вашим именем (${currentPicker})?`)) {
                 try {
                     // Записываем наш мобильный токен в строку сотрудника, пометив её ID сессии компьютера
-                    const response = await fetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?device_token=eq.${encodeURIComponent(savedToken)}`, {
+                    const response = await supabaseFetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?device_token=eq.${encodeURIComponent(savedToken)}`, {
                         method: 'PATCH',
                         headers: {
                             'apikey': SUPABASE_KEY,
@@ -898,7 +992,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                         
                         // Спустя небольшую паузу стираем за собой сессию из БД для безопасности
                         setTimeout(() => {
-                            fetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?device_token=eq.${encodeURIComponent(savedToken)}`, {
+                            supabaseFetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?device_token=eq.${encodeURIComponent(savedToken)}`, {
                                 method: 'PATCH',
                                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}`, 'Content-Type': 'application/json' },
                                 body: JSON.stringify({ desktop_session_id: null })
@@ -983,6 +1077,19 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
             return;
         }
 
+        const scanBtn = document.getElementById('toggleScanBtn');
+        const statusText = document.getElementById('authStatusText');
+        const prevStatusHtml = statusText ? statusText.innerHTML : '';
+
+        if (scanBtn) {
+            scanBtn.disabled = true;
+            scanBtn.innerText = "⏳ Фиксация смены в базе...";
+            scanBtn.style.backgroundColor = "#8e8e93";
+        }
+        if (statusText) {
+            statusText.innerHTML = "⏳ Проверка QR двери и связь с базой...";
+        }
+
         try {
             const mskNow = getMoscowNowParts();
             const todayStr = mskNow.dateStr;
@@ -991,7 +1098,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
             const savedToken = localStorage.getItem('wms_secure_token');
 
             // Берем актуальный статус сотрудника из базы данных
-            const statusResponse = await fetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?device_token=eq.${encodeURIComponent(savedToken)}`, {
+            const statusResponse = await supabaseFetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?device_token=eq.${encodeURIComponent(savedToken)}`, {
                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
             });
             const statusData = await statusResponse.json();
@@ -1009,7 +1116,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                 let newShiftStartTime = nowTimeStr;
                 let autoClosedMsg = "";
 
-                const lastClosedRes = await fetch(`${SUPABASE_URL}/rest/v1/time_pickers?picker_name=eq.${encodeURIComponent(currentPicker)}&time_end=not.is.null&order=id.desc&limit=1`, {
+                const lastClosedRes = await supabaseFetch(`${SUPABASE_URL}/rest/v1/time_pickers?picker_name=eq.${encodeURIComponent(currentPicker)}&time_end=not.is.null&order=id.desc&limit=1`, {
                     headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
                 });
                 const lastClosedRows = await lastClosedRes.json();
@@ -1037,7 +1144,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                         const autoEndTime = isEveningStart ? "08:00:00" : "18:00:00";
                         newShiftStartTime = prevShift.time_end; // Открываем новую смену по времени 1-го скана
 
-                        await fetch(`${SUPABASE_URL}/rest/v1/time_pickers?id=eq.${prevShift.id}`, {
+                        await supabaseFetch(`${SUPABASE_URL}/rest/v1/time_pickers?id=eq.${prevShift.id}`, {
                             method: 'PATCH',
                             headers: {
                                 'apikey': SUPABASE_KEY,
@@ -1056,7 +1163,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                 }
 
                 // ОТКРЫТИЕ НОВОЙ СМЕНЫ
-                const responseInsert = await fetch(`${SUPABASE_URL}/rest/v1/time_pickers`, {
+                const responseInsert = await supabaseFetch(`${SUPABASE_URL}/rest/v1/time_pickers`, {
                     method: 'POST',
                     headers: {
                         'apikey': SUPABASE_KEY,
@@ -1082,7 +1189,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
 
             } else if (pickerStatus === "работаю") {
                 // ЗАКРЫТИЕ СМЕНЫ: Ищем последнюю незакрытую смену независимо от даты (поддержка ночных смен)
-                const responseOpen = await fetch(`${SUPABASE_URL}/rest/v1/time_pickers?picker_name=eq.${encodeURIComponent(currentPicker)}&time_end=is.null&order=id.desc&limit=1`, {
+                const responseOpen = await supabaseFetch(`${SUPABASE_URL}/rest/v1/time_pickers?picker_name=eq.${encodeURIComponent(currentPicker)}&time_end=is.null&order=id.desc&limit=1`, {
                     headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
                 });
                 const openRecords = await responseOpen.json();
@@ -1093,7 +1200,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                     const durationMs = !isNaN(shiftStartTs) ? (nowTs - shiftStartTs) : 0;
                     const isOverLimit = durationMs > MAX_SHIFT_MS;
 
-                    const responseUpdate = await fetch(`${SUPABASE_URL}/rest/v1/time_pickers?id=eq.${activeShift.id}`, {
+                    const responseUpdate = await supabaseFetch(`${SUPABASE_URL}/rest/v1/time_pickers?id=eq.${activeShift.id}`, {
                         method: 'PATCH',
                         headers: {
                             'apikey': SUPABASE_KEY,
@@ -1133,15 +1240,23 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                 }
             }
         } catch (err) {
+            if (statusText && prevStatusHtml) statusText.innerHTML = prevStatusHtml;
+            playErrorBeep();
             alert("Критическая ошибка модуля смен: " + err.message);
+        } finally {
+            if (scanBtn && !videoStream) {
+                scanBtn.disabled = false;
+                scanBtn.innerText = "📷 Включить сканер";
+                scanBtn.style.backgroundColor = "#34c759";
+            }
         }
     }
 
     async function updateEmployeeStatusInDb(newStatus) {
         const savedToken = localStorage.getItem('wms_secure_token');
         try {
-            await fetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?device_token=eq.${encodeURIComponent(savedToken)}`, {
-                method: 'PATCH',
+            await supabaseFetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?device_token=eq.${encodeURIComponent(savedToken)}`, {
+               method: 'PATCH',
                 headers: {
                     'apikey': SUPABASE_KEY,
                     'Authorization': `Bearer ${SUPABASE_KEY}`,
@@ -1163,7 +1278,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
         const statusBar = document.getElementById('secureAuthBar');
 
         try {
-            const response = await fetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?qr_code=eq.${encodeURIComponent(secretQrValue)}&is_active=eq.true`, {
+            const response = await supabaseFetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?qr_code=eq.${encodeURIComponent(secretQrValue)}&is_active=eq.true`, {
                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
             });
             const data = await response.json();
@@ -1172,7 +1287,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                 const picker = data[0]; 
                 const generatedToken = 'tk_' + picker.name.toLowerCase() + '_' + Math.random().toString(36).substring(2, 15);
                 
-                const patchResponse = await fetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?id=eq.${picker.id}`, {
+                const patchResponse = await supabaseFetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?id=eq.${picker.id}`, {
                     method: 'PATCH',
                     headers: {
                         'apikey': SUPABASE_KEY,
@@ -1385,7 +1500,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
         const showBad = isQualityFilterEnabled();
 
         try {
-            const response = await fetch(`${SUPABASE_URL}/rest/v1/test_products?address=eq.${encodeURIComponent(addressValue)}`, {
+            const response = await supabaseFetch(`${SUPABASE_URL}/rest/v1/test_products?address=eq.${encodeURIComponent(addressValue)}`, {
                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
             });
             if (!response.ok) throw new Error(`Ошибка сервера: ${response.status}`);
@@ -1487,7 +1602,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                 });
 
                 const singleProductTitle = sortedCellItems[0].title;
-                const responseAnalogs = await fetch(`${SUPABASE_URL}/rest/v1/test_products?title=eq.${encodeURIComponent(singleProductTitle)}&address=neq.${encodeURIComponent(addressValue)}`, {
+                const responseAnalogs = await supabaseFetch(`${SUPABASE_URL}/rest/v1/test_products?title=eq.${encodeURIComponent(singleProductTitle)}&address=neq.${encodeURIComponent(addressValue)}`, {
                     headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
                 });
                 let analogsData = await responseAnalogs.json();
@@ -1598,7 +1713,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
         const showBad = isQualityFilterEnabled();
 
         try {
-            const response = await fetch(`${SUPABASE_URL}/rest/v1/test_products?address=like.${encodeURIComponent(dbSearchMask)}`, {
+            const response = await supabaseFetch(`${SUPABASE_URL}/rest/v1/test_products?address=like.${encodeURIComponent(dbSearchMask)}`, {
                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
             });
             if (!response.ok) throw new Error(`Ошибка сервера: ${response.status}`);
@@ -1783,7 +1898,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
         const showBad = isQualityFilterEnabled();
 
         try {
-            const response = await fetch(`${SUPABASE_URL}/rest/v1/test_products?sku=eq.${encodeURIComponent(skuValue)}`, {
+            const response = await supabaseFetch(`${SUPABASE_URL}/rest/v1/test_products?sku=eq.${encodeURIComponent(skuValue)}`, {
                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
             });
             if (!response.ok) throw new Error(`Ошибка сервера: ${response.status}`);
@@ -2023,7 +2138,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
 
         try {
             // ЭТАП 0: Контрольный запрос актуального остатка из БД перед списанием
-            const checkResponse = await fetch(`${SUPABASE_URL}/rest/v1/test_products?id=eq.${rowId}&select=quantity,status`, {
+            const checkResponse = await supabaseFetch(`${SUPABASE_URL}/rest/v1/test_products?id=eq.${rowId}&select=quantity,status`, {
                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
             });
             if (!checkResponse.ok) throw new Error(`Не удалось проверить актуальный остаток.`);
@@ -2056,7 +2171,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                 : { quantity: 0, status: 'locked' };
 
             // ЭТАП 1: Обновляем остаток в таблице test_products
-            const responseUpdateStock = await fetch(`${SUPABASE_URL}/rest/v1/test_products?id=eq.${rowId}`, {
+            const responseUpdateStock = await supabaseFetch(`${SUPABASE_URL}/rest/v1/test_products?id=eq.${rowId}`, {
                 method: 'PATCH',
                 headers: {
                     'apikey': SUPABASE_KEY,
@@ -2072,7 +2187,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
             // ЭТАП 2: Создаем запись в order_claims ('wait_reach' если передали карщику, иначе 'new')
             const claimStatus = isDelegatedToReach ? 'wait_reach' : 'new';
 
-            const responseClaim = await fetch(`${SUPABASE_URL}/rest/v1/order_claims`, {
+            const responseClaim = await supabaseFetch(`${SUPABASE_URL}/rest/v1/order_claims`, {
                 method: 'POST',
                 headers: {
                     'apikey': SUPABASE_KEY,
@@ -2105,7 +2220,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                 ? `🏗️ ${qualityPrefix}Кладовщик ${currentPicker} просит снять с высоты: "${title}" (${claimQty} ${unit}) из ячейки ${address}.`
                 : `📥 ${qualityPrefix}${currentRole} ${currentPicker} взял в работу товар "${title}" (${claimQty} ${unit}) из ячейки ${address}.`;
 
-            await fetch(`${SUPABASE_URL}/rest/v1/wms_messages`, {
+            await supabaseFetch(`${SUPABASE_URL}/rest/v1/wms_messages`, {
                 method: 'POST',
                 headers: {
                     'apikey': SUPABASE_KEY,
@@ -2157,7 +2272,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
         }
 
         try {
-            const response = await fetch(`${SUPABASE_URL}/rest/v1/order_claims?status=eq.wait_reach&order=id.asc`, {
+            const response = await supabaseFetch(`${SUPABASE_URL}/rest/v1/order_claims?status=eq.wait_reach&order=id.asc`, {
                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
             });
             if (!response.ok) return;
@@ -2239,7 +2354,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
 
         try {
             // Защита от гонки: проверяем, не снял ли уже другой карщик / ЗавСклад
-            const checkRes = await fetch(`${SUPABASE_URL}/rest/v1/order_claims?id=eq.${claimId}&select=id,status,picker_name`, {
+            const checkRes = await supabaseFetch(`${SUPABASE_URL}/rest/v1/order_claims?id=eq.${claimId}&select=id,status,picker_name`, {
                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
             });
             if (!checkRes.ok) throw new Error("Не удалось проверить статус заявки.");
@@ -2255,7 +2370,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
             const combinedPickerName = `${requesterName}-${currentPicker}`;
 
             // Обновляем заявку: status -> 'new', picker_name -> 'Вова-Аваз'
-            const patchRes = await fetch(`${SUPABASE_URL}/rest/v1/order_claims?id=eq.${claimId}`, {
+            const patchRes = await supabaseFetch(`${SUPABASE_URL}/rest/v1/order_claims?id=eq.${claimId}`, {
                 method: 'PATCH',
                 headers: {
                     'apikey': SUPABASE_KEY,
@@ -2272,7 +2387,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
             if (!patchRes.ok) throw new Error("Не удалось обновить статус заявки в базе.");
 
             // Отправляем сообщение в чат (видит Оператор, ЗавСклад, сам Карщик и инициатор)
-            await fetch(`${SUPABASE_URL}/rest/v1/wms_messages`, {
+            await supabaseFetch(`${SUPABASE_URL}/rest/v1/wms_messages`, {
                 method: 'POST',
                 headers: {
                     'apikey': SUPABASE_KEY,
@@ -2322,7 +2437,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
 
         try {
             // Запрашиваем активные заявки ('new' и 'wait_reach') и фильтруем для текущего пользователя
-            const response = await fetch(`${SUPABASE_URL}/rest/v1/order_claims?status=in.(new,wait_reach)&order=id.desc`, {
+            const response = await supabaseFetch(`${SUPABASE_URL}/rest/v1/order_claims?status=in.(new,wait_reach)&order=id.desc`, {
                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
             });
             if (!response.ok) return;
@@ -2415,7 +2530,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
 
         try {
             // ШАГ 1: Проверяем актуальный статус и исполнителя заявки в БД
-            const checkClaimRes = await fetch(`${SUPABASE_URL}/rest/v1/order_claims?id=eq.${claimId}&select=id,status,picker_name`, {
+            const checkClaimRes = await supabaseFetch(`${SUPABASE_URL}/rest/v1/order_claims?id=eq.${claimId}&select=id,status,picker_name`, {
                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
             });
             if (!checkClaimRes.ok) throw new Error("Не удалось проверить статус заявки в базе.");
@@ -2464,7 +2579,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
             // ШАГ 2: Ищем исходную строку в test_products и возвращаем остаток
             let productRow = null;
             if (numberRow !== null && numberRow !== undefined && !isNaN(Number(numberRow))) {
-                const byRowRes = await fetch(`${SUPABASE_URL}/rest/v1/test_products?number_row=eq.${Number(numberRow)}&address=eq.${encodeURIComponent(address)}&select=id,quantity,status`, {
+                const byRowRes = await supabaseFetch(`${SUPABASE_URL}/rest/v1/test_products?number_row=eq.${Number(numberRow)}&address=eq.${encodeURIComponent(address)}&select=id,quantity,status`, {
                     headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
                 });
                 if (byRowRes.ok) {
@@ -2475,7 +2590,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
 
             if (!productRow) {
                 const fallbackUrl = `${SUPABASE_URL}/rest/v1/test_products?address=eq.${encodeURIComponent(address)}&title=eq.${encodeURIComponent(title)}&select=id,quantity,status,batch`;
-                const fallbackRes = await fetch(fallbackUrl, {
+                const fallbackRes = await supabaseFetch(fallbackUrl, {
                     headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
                 });
                 if (fallbackRes.ok) {
@@ -2490,7 +2605,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                 const currentStockQty = productRow.quantity !== null ? parseInt(productRow.quantity, 10) : 0;
                 const restoredQty = currentStockQty + parseInt(claimQty, 10);
 
-                const restoreRes = await fetch(`${SUPABASE_URL}/rest/v1/test_products?id=eq.${productRow.id}`, {
+                const restoreRes = await supabaseFetch(`${SUPABASE_URL}/rest/v1/test_products?id=eq.${productRow.id}`, {
                     method: 'PATCH',
                     headers: {
                         'apikey': SUPABASE_KEY,
@@ -2507,7 +2622,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
             }
 
             // ШАГ 3: Переводим заявку в статус 'canceled'
-            const cancelRes = await fetch(`${SUPABASE_URL}/rest/v1/order_claims?id=eq.${claimId}`, {
+            const cancelRes = await supabaseFetch(`${SUPABASE_URL}/rest/v1/order_claims?id=eq.${claimId}`, {
                 method: 'PATCH',
                 headers: {
                     'apikey': SUPABASE_KEY,
@@ -2533,7 +2648,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
                 msgText = `⚠️ ВНИМАНИЕ ${requesterName}! ${currentRole} ${currentPicker} ОТМЕНИЛ снятие товара "${title}" (${claimQty} ${unit}) из ячейки ${address}. Остаток возвращен в ячейку.`;
             }
 
-            await fetch(`${SUPABASE_URL}/rest/v1/wms_messages`, {
+            await supabaseFetch(`${SUPABASE_URL}/rest/v1/wms_messages`, {
                 method: 'POST',
                 headers: {
                     'apikey': SUPABASE_KEY,
@@ -2644,7 +2759,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
         try {
             var timeLimit = getChatTimeLimitIso();
             
-            var response = await fetch(SUPABASE_URL + '/rest/v1/wms_messages?created_at=gt.' + timeLimit + '&order=id.desc', {
+            var response = await supabaseFetch(SUPABASE_URL + '/rest/v1/wms_messages?created_at=gt.' + timeLimit + '&order=id.desc', {
                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY }
             });
             var messages = await response.json();
@@ -2808,7 +2923,7 @@ if (currentPicker && (currentRole === "Кладовщик" || currentRole === "�
 
         var timeLimit = getChatTimeLimitIso();
         
-        fetch(SUPABASE_URL + '/rest/v1/wms_messages?created_at=gt.' + timeLimit + '&order=id.desc&limit=1', {
+        supabaseFetch(SUPABASE_URL + '/rest/v1/wms_messages?created_at=gt.' + timeLimit + '&order=id.desc&limit=1', {
             headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY }
         })
         .then(function(response) {
