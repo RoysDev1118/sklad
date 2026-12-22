@@ -433,7 +433,7 @@
     }
 
     // Гибридный запрос: сначала 3 сек напрямую в СПБ, при сбое — автоматически через Google Apps Script
-    async function supabaseFetch(url, options = {}, directTimeoutMs = 3000, proxyTimeoutMs = 12000) {
+    async function supabaseFetch(url, options = {}, directTimeoutMs = 1200, proxyTimeoutMs = 12000) {
         // 1. Попытка №1: Прямой быстрый запрос
         const directController = new AbortController();
         const directTimer = setTimeout(() => directController.abort(), directTimeoutMs);
