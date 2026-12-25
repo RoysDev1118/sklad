@@ -600,7 +600,7 @@
     async function tryActivateDemoInvite(inviteCode) {
         try {
             const fullQrCode = inviteCode.toLowerCase().startsWith('demo:') ? inviteCode : `demo:${inviteCode}`;
-            const response = await fetchWithTimeout(`${SUPABASE_URL}/rest/v1/allowed_pickers?qr_code=ilike.${encodeURIComponent(fullQrCode)}&is_active=eq.true`, {
+            const response = await supabaseFetch(`${SUPABASE_URL}/rest/v1/allowed_pickers?qr_code=ilike.${encodeURIComponent(fullQrCode)}&is_active=eq.true`, {
                 headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
             }, 8000);
             const data = await response.json();
