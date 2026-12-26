@@ -2,182 +2,215 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <title>Складской поиск+ (Upgrade 2.0)</title>
-
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Складской поиск + (Upgrade 2.0)</title>
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/davidshimjs-qrcodejs@0.0.2/qrcode.min.js"></script>
+    <script src="./changelog.js"></script>
+    <script src="./address-drum.js"></script>
     <link rel="manifest" href="./manifest.json">
-    <link rel="apple-touch-icon" href="../icon.png">
-    <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
-    <meta name="apple-mobile-web-app-title" content="Склад WMS+">
-
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <link rel="apple-touch-icon" href="../icon.png">
     <link rel="stylesheet" href="./styles.css">
-<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/davidshimjs-qrcodejs@0.0.2/qrcode.min.js"></script>
 </head>
 <body>
 
 <div class="container">
-    <h2>📦 Складской поиск+</h2>
+    <h2>🔎 Складской поиск+</h2>
 
-    <!-- Верхняя плашка статуса сотрудника (с переключаемой кнопкой 🕒 / 🚪 в углу) -->
-    <div id="secureAuthBar" class="auth-status-bar">⏳ Проверка авторизации...</div>
+    <button id="pwaInstallBtn" style="display: none; width: 100%; padding: 14px; background-color: #007aff; border: none; border-radius: 8px; color: white; font-size: 16px; font-weight: bold; cursor: pointer; margin-bottom: 15px; align-items: center; justify-content: center; gap: 8px;">
+        📲 Установить как приложение
+    </button>
 
-    <!-- Строка свежести выгрузки и компактный значок канала связи (⚡ / 🛡️ / ⏳) -->
-    <div id="metaSyncBar" class="meta-sync-bar" style="display: none;">
-        <span id="metaSyncText">🕒 Проверка актуальности базы...</span>
+    <!-- 1. СТРОКА АКТУАЛЬНОСТИ ОСТАТКОВ + КОМПАКТНЫЙ ЗНАЧОК КАНАЛА СВЯЗИ -->
+    <div id="metaSyncBar" class="meta-sync-bar">
+        <span id="metaSyncText">Загрузка данных об актуальности базы...</span>
         <span id="connBadge" class="conn-icon-badge" title="Канал связи">⚡</span>
     </div>
 
-    <!-- ЭКРАН БЛОКИРОВКИ (ДЛЯ НЕАВТОРИЗОВАННЫХ ПОЛЬЗОВАТЕЛЕЙ) -->
-    <div id="lockScreen" class="lock-screen-box" style="display: none;">
-        <div class="lock-icon">🔐</div>
-        <div class="lock-title">Доступ ограничен</div>
-        <div class="lock-desc">Для работы со складской базой необходимо привязать устройство по персональному QR-бэйджу сотрудника.</div>
+    <!-- 2. КОМПАКТНЫЙ ИНДИКАТОР СТАТУСА АВТОРИЗАЦИИ (В ОДИН РЯД + КНОПКА В УГЛУ 🕒 / 🚪) -->
+    <div id="secureAuthBar" class="auth-status-bar">
+        <span id="authStatusText">⏳ Проверка авторизации...</span>
+        <button id="linkPcBtn" onclick="startDesktopLinking()" style="display: none; padding: 6px 12px; background-color: #007aff; color: white; border: none; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer;">💻 Войти через телефон</button>
 
-        <div id="mobileActivationBlock">
-            <button type="button" id="btnAuthScan" class="btn-scan activate" onclick="toggleAuthScanner()">📷 Отсканировать QR-бэйдж сотрудника</button>
-            <div id="authVideoContainer" class="video-container">
-                <video id="authQrVideo" playsinline></video>
-                <div class="scan-overlay"></div>
-            </div>
+        <div id="pcQrContainer" style="display: none; flex-direction: column; align-items: center; gap: 8px; margin-top: 5px; background: white; padding: 10px; border-radius: 8px; border: 1px solid #c7c7cc;">
+            <div id="pcQrCanvas"></div>
+            <span style="font-size: 11px; color: #8e8e93; font-weight: normal;">Отсканируйте этот QR камерой приложения на авторизованном телефоне</span>
+            <button onclick="stopDesktopLinking()" style="padding: 2px 8px; background: #8e8e93; color: white; border: none; border-radius: 4px; font-size: 11px; cursor: pointer;">Отмена</button>
         </div>
 
-        <div id="desktopActivationBlock" class="pc-link-box" style="display: none;">
-            <div style="font-size: 14px; font-weight: bold; color: #1c1c1e;">💻 Вход с компьютера</div>
-            <div style="font-size: 13px; color: #666; margin-top: 4px;">Откройте приложение на телефоне, нажмите «Сканировать QR» и наведите камеру на этот код:</div>
-            <div class="pc-qr-wrapper">
-                <img id="pcQrImage" alt="QR для входа на ПК">
-            </div>
-            <div style="font-size: 12px; color: #8e8e93;">Ожидание подтверждения со смартфона...</div>
-        </div>
+        <!-- Переключаемая кнопка в правом верхнем углу: 🕒 (закрыть смену вручную) / 🚪 (выйти из учетки) -->
+        <button id="cornerActionBtn" onclick="handleCornerActionClick()" title="Выйти из учетной записи" class="corner-action-btn logout-mode" style="display: none;">🚪</button>
     </div>
 
-    <!-- РАБОЧЕЕ ПРОСТРАНСТВО ПРИЛОЖЕНИЯ -->
-    <div id="appWorkspace" style="display: none;">
-        <div class="nav-tabs">
-            <button type="button" id="tabSearch" class="nav-tab active" onclick="switchTab('search')">📦 Поиск</button>
-            <button type="button" id="tabChat" class="nav-tab" onclick="switchTab('chat')">
-                💬 Чат смен
-                <span id="chatUnreadBadge" class="badge">0</span>
+    <!-- ЭКРАН БЛОКИРОВКИ ДЛЯ НЕАВТОРИЗОВАННЫХ ПОЛЬЗОВАТЕЛЕЙ -->
+    <div id="lockedAccessScreen" style="display: none; flex-direction: column; align-items: center; text-align: center; padding: 20px 10px; background: #f8f9fa; border: 1px solid #e5e5ea; border-radius: 10px; margin-bottom: 15px;">
+        <div style="font-size: 36px; margin-bottom: 8px;">🔒</div>
+        <div style="font-size: 16px; font-weight: bold; color: #1c1c1e; margin-bottom: 6px;">Доступ к базе склада закрыт</div>
+        <div style="font-size: 13px; color: #636366; line-height: 1.4; margin-bottom: 16px;">
+            Для работы отсканируйте персональный QR-код сотрудника или откройте приложение по пригласительной ссылке.
+        </div>
+        <button class="scan-btn" id="guestScanBtn" onclick="toggleGuestScanner()" style="margin-bottom: 10px;">📷 Активировать по QR-коду</button>
+        <div id="guestVideoContainer" style="width: 100%; border-radius: 8px; overflow: hidden; margin-bottom: 10px; display: none; background: #000; position: relative; height: 240px;">
+            <video id="guestWebcamVideo" autoplay playsinline muted style="width: 100%; height: 100%; object-fit: cover;"></video>
+        </div>
+        <div id="guestErrorBlock" class="error" style="width: 100%; margin-top: 5px;"></div>
+    </div>
+
+    <!-- РАБОЧАЯ ЗОНА -->
+    <div id="authorizedWorkspace" style="display: none; width: 100%;">
+        <div id="mainNavTabs" style="display: flex; gap: 6px; margin-bottom: 15px; width: 100%;">
+            <button id="tabSearchBtn" onclick="switchTab('search')" style="flex: 1; padding: 10px 6px; background: #007aff; color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; font-size: 13px;">📦 Поиск</button>
+            <button id="tabChatBtn" onclick="switchTab('chat')" style="flex: 1; padding: 10px 6px; background: #e5e5ea; color: #1c1c1e; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; position: relative; font-size: 13px;">
+                💬 Чат
+                <span id="chatBadge" style="display: none; position: absolute; top: -5px; right: -5px; background: #ff3b30; color: white; border-radius: 50%; padding: 3px 7px; font-size: 11px; font-weight: bold; min-width: 18px; text-align: center;">0</span>
             </button>
-            <button type="button" id="tabSettings" class="nav-tab" onclick="switchTab('settings')">⚙️ Настройки</button>
+            <button id="tabSettingsBtn" onclick="switchTab('settings')" style="flex: 1; padding: 10px 6px; background: #e5e5ea; color: #1c1c1e; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; font-size: 13px;">⚙️ Настройки</button>
         </div>
 
-        <!-- ВКЛАДКА 1: ПОИСК И РАБОТА С ЯЧЕЙКАМИ -->
-        <div id="searchWorkspace">
-            <button type="button" id="btnScanDoor" class="btn-scan" onclick="toggleScanner()">📷 Сканировать QR (Дверь / Ячейка / ПК)</button>
-
-            <div id="videoContainer" class="video-container">
-                <video id="qrVideo" playsinline></video>
-                <div class="scan-overlay"></div>
+        <!-- ЭКРАН ПОИСКА -->
+        <div id="searchSection">
+            <button class="scan-btn" id="toggleScanBtn" onclick="toggleScanner()">📷 Включить сканер</button>
+            <div id="videoContainer">
+                <video id="webcamVideo" autoplay playsinline muted></video>
                 <button type="button" id="btnToggleTorch" class="torch-btn" onclick="toggleCameraTorch()">🔦 Подсветка</button>
             </div>
 
-            <div class="input-group">
-                <button type="button" class="btn-quick-tool" onclick="insertHashPrefix()" title="Поиск по артикулу (#)">#</button>
-                <button type="button" class="btn-quick-tool drum-btn" onclick="openAddressDrum()" title="Открыть барабан ячеек">🎰</button>
-                <div class="input-wrapper">
-                    <input type="text" id="addressInput" placeholder="Ячейка, 2-xx-1 или #арт" autocomplete="off">
-                    <button type="button" id="clearInputBtn" class="clear-btn" onclick="clearSearchInput()">✕</button>
+            <div class="search-input-group">
+                <button type="button" id="toggleHashBtn" class="input-side-btn hash-btn" onclick="toggleHashPrefix()" title="Поиск по артикулу (#)">#</button>
+                <div class="search-input-center">
+                    <input type="text" id="addressInput" placeholder="Ячейка / 1-xx-1 / #Арт" autocomplete="off">
+                    <button type="button" id="clearInputBtn" class="clear-btn" onclick="clearSearchInput()" title="Очистить">✕</button>
                 </div>
-                <button type="button" class="btn-search" onclick="searchAddress()">Найти</button>
+                <button type="button" id="openDrumBtn" class="input-side-btn drum-btn" onclick="openAddressDrumModal()" title="Выбрать ячейку барабаном">🎰</button>
             </div>
+            <button class="search-btn" onclick="triggerManualSearch()">Найти данные</button>
 
-            <!-- Очередь заданий для карщика -->
-            <div id="reachTasksBox" class="reach-tasks-box">
-                <div class="analogs-header" style="border-left-color: #4f46e5;">🏗️ Задания на спуск с высоты</div>
-                <div id="reachTasksList"></div>
-            </div>
-
-            <div id="loaderBox" class="loader">⏳ Поиск в базе...</div>
-            <div id="errorBox" class="error"></div>
-
-            <!-- Карточка результатов -->
-            <div id="resultCard" class="result-card"></div>
-
-            <!-- Альтернативные ячейки -->
+            <div id="qualityModeIndicator" class="quality-mode-indicator">⚠️ Режим: с Браком и Карантином</div>
+            <div id="errorBlock" class="error"></div>
+            <div id="warningHintBlock" class="warning-hint"></div>
+            <div id="addressHeader" class="address-header">Ячейка: <span id="targetAddressTitle">-</span></div>
+            <div id="productsContainer"></div>
             <div id="analogsSection" class="analogs-section">
-                <div class="analogs-header">📍 Альтернативные места хранения (FIFO / FEFO)</div>
+                <div class="analogs-title">Также этот товар лежит в ячейках:</div>
                 <div id="analogsList"></div>
             </div>
 
-            <!-- Мои активные отборы -->
-            <div id="activeClaimsBox" class="active-claims-box">
-                <div class="analogs-header" style="border-left-color: #ff9500;">📋 Мои активные отборы (до выгрузки)</div>
-                <div id="activeClaimsList"></div>
+            <!-- ЗАЯВКИ НА СНЯТИЕ С ВЫСОТЫ -->
+            <div id="reachTasksSection" style="display: none; margin-top: 20px; padding: 12px; background: #fffbeb; border: 1px solid #fcd34d; border-left: 5px solid #f59e0b; border-radius: 8px; width: 100%;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                    <div style="font-size: 13px; font-weight: bold; color: #b45309; text-transform: uppercase; letter-spacing: 0.5px;">
+                        🏗️ Заявки на снятие (<span id="reachTasksCount">0</span>):
+                    </div>
+                    <button onclick="loadReachTasks()" title="Обновить заявки" style="background: #fef3c7; border: 1px solid #fcd34d; border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer; color: #92400e;">🔄</button>
+                </div>
+                <div id="reachTasksList" style="display: flex; flex-direction: column; gap: 8px;"></div>
+            </div>
+
+            <!-- МОИ АКТИВНЫЕ ОТБОРЫ -->
+            <div id="myActiveClaimsSection" style="display: none; margin-top: 22px; padding-top: 15px; border-top: 2px dashed #e5e5ea; width: 100%;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                    <div style="font-size: 13px; font-weight: bold; color: #5856d6; text-transform: uppercase; letter-spacing: 0.5px;">📋 Мои активные отборы:</div>
+                    <button onclick="loadMyActiveClaims()" title="Обновить список" style="background: #f2f2f7; border: none; border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer; color: #3a3a3c;">🔄</button>
+                </div>
+                <div style="font-size: 11px; color: #8e8e93; margin-bottom: 10px; line-height: 1.3;">
+                    Пока оператор не загрузил заявку в базу, ошибочный отбор можно отменить:
+                </div>
+                <div id="myActiveClaimsList" style="display: flex; flex-direction: column; gap: 8px;"></div>
             </div>
         </div>
 
-        <!-- ВКЛАДКА 2: ЧАТ СМЕН -->
-        <div id="chatWorkspace" class="chat-container">
-            <div id="chatMessagesList" class="chat-list"></div>
+        <!-- ЭКРАН ЧАТА -->
+        <div id="chatSection" style="display: none; width: 100%;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                <div style="font-size: 14px; font-weight: bold; color: #3a3a3c; text-transform: uppercase;">Системные сообщения:</div>
+                <button onclick="markAllMessagesAsRead()" style="padding: 6px 10px; background: #e5e5ea; border: none; border-radius: 6px; font-size: 12px; cursor: pointer; font-weight: 500;">Прочитать все</button>
+            </div>
+            <div id="chatMessagesContainer" style="max-height: 350px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px;">
+                <div style="text-align: center; color: #8e8e93; font-style: italic; font-size: 13px; padding: 20px;">Нет сообщений за текущую смену</div>
+            </div>
         </div>
 
-        <!-- ВКЛАДКА 3: НАСТРОЙКИ И СКЛАДСКАЯ СТАТИСТИКА -->
-        <div id="settingsWorkspace" class="settings-container">
+        <!-- ЭКРАН НАСТРОЕК И СКЛАДСКОЙ СТАТИСТИКИ -->
+        <div id="settingsSection" style="display: none; width: 100%;">
+            <div style="font-size: 14px; font-weight: bold; color: #3a3a3c; text-transform: uppercase; margin-bottom: 12px;">Складская статистика и параметры:</div>
+
             <!-- Блок минимальной складской статистики (для всех ролей) -->
-            <div class="stats-card">
-                <div class="stats-header">
-                    <span class="stats-title">📊 Складская статистика (остатки)</span>
-                    <button type="button" id="btnRefreshStats" class="btn-stats-refresh" onclick="loadWarehouseStats()">🔄 Обновить</button>
+            <div class="settings-card">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span style="font-size: 14px; font-weight: bold; color: #1c1c1e;">📊 Статистика заполненности</span>
+                    <button type="button" id="btnRefreshStats" onclick="loadWarehouseStats()" style="padding: 5px 10px; background: #007aff; color: white; border: none; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer;">🔄 Обновить</button>
                 </div>
-                <div id="warehouseStatsContent">
-                    <div style="font-size: 12px; color: #666;">Нажмите «Обновить», чтобы рассчитать заполненность стеллажей и зон.</div>
+                <div id="warehouseStatsContent" style="margin-top: 8px; font-size: 12px; color: #636366;">
+                    Нажмите «Обновить» для расчёта стеллажной и внестеллажных зон.
                 </div>
             </div>
 
-            <div class="setting-item">
-                <div class="setting-info">
-                    <span class="setting-title">Показывать «Брак» и «Карантин»</span>
-                    <span class="setting-desc">Выводить бракованные и карантинные палеты в поиске и аналогах</span>
-                </div>
-                <label class="switch">
-                    <input type="checkbox" id="settingShowDefects" onchange="toggleSetting(window.APP_CONFIG.STORAGE_KEYS.SHOW_DEFECTS, this)">
-                    <span class="slider"></span>
+            <div class="settings-card">
+                <label style="display: flex; align-items: flex-start; gap: 10px; cursor: pointer; font-size: 15px; color: #1c1c1e; font-weight: 600;">
+                    <input type="checkbox" id="showDefectQuarantineToggle" onchange="onQualityFilterChanged()" autocomplete="off" style="width: 20px; height: 20px; margin-top: 2px; cursor: pointer;">
+                    <div>
+                        <div>Показывать Брак и Карантин</div>
+                        <div style="font-size: 12px; color: #636366; font-weight: normal; margin-top: 4px; line-height: 1.4;">
+                            По умолчанию выключено (при запуске и перезагрузке всегда сбрасывается).<br>
+                            Если включено — позиции отображаются в самом конце списков (сначала Карантин, затем Брак).
+                        </div>
+                    </div>
                 </label>
             </div>
 
-            <div class="setting-item">
-                <div class="setting-info">
-                    <span class="setting-title">Дублировать мои отборы в чат</span>
-                    <span class="setting-desc">Отправлять себе тихую запись в чат при каждом взятии товара</span>
-                </div>
-                <label class="switch">
-                    <input type="checkbox" id="settingSelfChat" onchange="toggleSetting(window.APP_CONFIG.STORAGE_KEYS.SELF_CHAT, this)">
-                    <span class="slider"></span>
+            <div id="managerSettingsBlock" class="settings-card" style="display: none; background: #fff9f0; border: 1px solid #ff9500; font-size: 14px; flex-direction: column; gap: 10px;">
+                <div style="font-size: 12px; font-weight: bold; color: #d97706; text-transform: uppercase;">Уведомления руководителя:</div>
+                <label style="display: flex; align-items: center; gap: 10px; cursor: pointer;">
+                    <input type="checkbox" id="managerNotifyToggle" onchange="toggleManagerNotifications()" checked style="width: 18px; height: 18px;">
+                    <span style="font-weight: 600;">Получать уведомления о действиях кладовщиков</span>
+                </label>
+                <label id="managerRestNotifyLabel" style="display: flex; align-items: center; gap: 10px; cursor: pointer; padding-left: 26px; color: #636366;">
+                    <input type="checkbox" id="managerRestNotifyToggle" onchange="toggleManagerRestNotifications()" style="width: 18px; height: 18px;">
+                    <span>Получать сообщения, даже когда отдыхаю</span>
                 </label>
             </div>
 
-            <div id="bossOffshiftSettingRow" class="setting-item" style="display: none;">
-                <div class="setting-info">
-                    <span class="setting-title">Уведомления ЗавСклада вне смены</span>
-                    <span class="setting-desc">Показывать вкладку чата смен даже при статусе «ОТДЫХАЮ»</span>
-                </div>
-                <label class="switch">
-                    <input type="checkbox" id="settingBossOffshift" onchange="toggleSetting(window.APP_CONFIG.STORAGE_KEYS.BOSS_OFFSHIFT, this)">
-                    <span class="slider"></span>
+            <div id="pickerHistorySettingsBlock" class="settings-card" style="display: none; font-size: 14px; flex-direction: column; gap: 8px;">
+                <div style="font-size: 12px; font-weight: bold; color: #5856d6; text-transform: uppercase;">История отборов:</div>
+                <label style="display: flex; align-items: flex-start; gap: 10px; cursor: pointer;">
+                    <input type="checkbox" id="pickerOwnClaimsToggle" onchange="togglePickerOwnClaims()" style="width: 20px; height: 20px; margin-top: 2px; cursor: pointer;">
+                    <div>
+                        <div style="font-weight: 600;">Показывать мои отборы в чате</div>
+                        <div style="font-size: 12px; color: #636366; font-weight: normal; margin-top: 4px; line-height: 1.4;">
+                            В чат будут беззвучно дублироваться ваши собственные заявки за текущую смену, чтобы вы могли сверять, что и откуда отобрали.
+                        </div>
+                    </div>
                 </label>
             </div>
         </div>
     </div>
 
-    <!-- Подвал с версией и открытием журнала изменений по 4 нажатиям -->
-    <div id="appVersionFooter" class="app-version-footer">Сборка 2.0.0 (Upgrade) • 4 тапа — история</div>
-</div>
-
-<!-- Модальное окно журнала сборок -->
-<div id="changelogModal" class="modal-overlay" onclick="if(event.target === this) closeChangelogModal()">
-    <div class="modal-card">
-        <div class="modal-header">
-            <span class="modal-title">📜 История обновлений</span>
-            <button type="button" class="modal-close" onclick="closeChangelogModal()">✕</button>
+    <button type="button" id="versionTagBtn" class="version-tag">сборка: 2.0.0 (upgrade)</button>
+    <div id="changelogDrawer" class="changelog-drawer">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid #e5e5ea;">
+            <strong style="font-size: 13px; color: #1c1c1e;">📜 История развития проекта</strong>
+            <button onclick="hideChangelogDrawer()" style="background: #e5e5ea; border: none; border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: bold; color: #3a3a3c; cursor: pointer;">Скрыть</button>
         </div>
-        <div id="changelogList" class="modal-body"></div>
+        <div id="changelogList"></div>
     </div>
 </div>
 
-<!-- Подключение модулей приложения -->
+<!-- МОДАЛЬНОЕ ОКНО ВЫБОРА СПОСОБА ОТБОРА С 2+ ЯРУСА -->
+<div id="reachChoiceModal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 9999; align-items: center; justify-content: center; padding: 15px;">
+    <div style="background: white; width: 100%; max-width: 380px; border-radius: 12px; padding: 18px; box-shadow: 0 10px 25px rgba(0,0,0,0.2);">
+        <div style="font-size: 16px; font-weight: bold; color: #1c1c1e; margin-bottom: 8px; text-align: center;">🏗️ Высотный ярус</div>
+        <div id="reachChoiceText" style="font-size: 13px; color: #3a3a3c; line-height: 1.4; margin-bottom: 16px; text-align: center;"></div>
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+            <button id="btnDelegateReach" style="padding: 12px; background: #f59e0b; color: white; border: none; border-radius: 8px; font-weight: bold; font-size: 14px; cursor: pointer;">🏗️ Передать запрос карщику</button>
+            <button id="btnSelfPick" style="padding: 12px; background: #5856d6; color: white; border: none; border-radius: 8px; font-weight: bold; font-size: 14px; cursor: pointer;">💪 Заберу сам (под мою ответственность)</button>
+            <button id="btnCancelReachModal" style="padding: 10px; background: #e5e5ea; color: #3a3a3c; border: none; border-radius: 8px; font-weight: 600; font-size: 13px; cursor: pointer;">Отмена</button>
+        </div>
+    </div>
+</div>
+
+<!-- ПОДКЛЮЧЕНИЕ МОДУЛЕЙ -->
 <script src="./config.js"></script>
 <script src="./api.js"></script>
 <script src="./auth.js"></script>
@@ -185,118 +218,6 @@
 <script src="./search.js"></script>
 <script src="./claims.js"></script>
 <script src="./chat.js"></script>
-<script src="./address-drum.js"></script>
-<script src="./changelog.js"></script>
-
-<script>
-    // Вспомогательные привязки интерфейса при загрузке
-    function insertHashPrefix() {
-        const input = document.getElementById("addressInput");
-        const clearBtn = document.getElementById("clearInputBtn");
-        if (!input) return;
-        if (!input.value.startsWith("#")) {
-            input.value = "#" + input.value.replace(/^#+/, "");
-        }
-        if (clearBtn) clearBtn.style.display = "flex";
-        input.focus();
-    }
-
-    function clearSearchInput() {
-        const input = document.getElementById("addressInput");
-        const clearBtn = document.getElementById("clearInputBtn");
-        if (input) {
-            input.value = "";
-            input.focus();
-        }
-        if (clearBtn) clearBtn.style.display = "none";
-        resetSearchWorkspace();
-    }
-
-    function openAddressDrum() {
-        const input = document.getElementById("addressInput");
-        const currentVal = input ? input.value : "";
-        if (window.AddressDrum) {
-            window.AddressDrum.open(currentVal, (selectedAddress) => {
-                if (input) {
-                    input.value = selectedAddress;
-                    const clearBtn = document.getElementById("clearInputBtn");
-                    if (clearBtn) clearBtn.style.display = "flex";
-                }
-                searchAddress();
-            });
-        }
-    }
-
-    function openChangelogModal() {
-        const modal = document.getElementById("changelogModal");
-        const list = document.getElementById("changelogList");
-        if (!modal || !list) return;
-
-        const items = Array.isArray(window.APP_CHANGELOG) ? window.APP_CHANGELOG : [];
-        list.innerHTML = items.map(item => `
-            <div class="changelog-item">
-                <div class="changelog-ver">v${escapeHtml(item.ver)} <span class="changelog-date">${escapeHtml(item.date)}</span></div>
-                <div class="changelog-name">${escapeHtml(item.title)}</div>
-                <div class="changelog-desc">${escapeHtml(item.desc)}</div>
-            </div>
-        `).join("");
-        modal.style.display = "flex";
-    }
-
-    function closeChangelogModal() {
-        const modal = document.getElementById("changelogModal");
-        if (modal) modal.style.display = "none";
-    }
-
-    window.addEventListener("DOMContentLoaded", () => {
-        const input = document.getElementById("addressInput");
-        const clearBtn = document.getElementById("clearInputBtn");
-
-        if (input) {
-            input.addEventListener("input", () => {
-                if (clearBtn) clearBtn.style.display = input.value.trim() ? "flex" : "none";
-            });
-            input.addEventListener("keydown", (e) => {
-                if (e.key === "Enter") {
-                    e.preventDefault();
-                    searchAddress();
-                }
-            });
-        }
-
-        // 4 быстрых тапа по плашке версии открывают журнал изменений
-        let tapCount = 0;
-        let tapTimer = null;
-        const footer = document.getElementById("appVersionFooter");
-        if (footer) {
-            footer.addEventListener("click", () => {
-                tapCount++;
-                clearTimeout(tapTimer);
-                if (tapCount >= 4) {
-                    tapCount = 0;
-                    openChangelogModal();
-                } else {
-                    tapTimer = setTimeout(() => { tapCount = 0; }, 1200);
-                }
-            });
-        }
-
-        // Возврат на экран смартфона: мгновенно проверяем заявки карщика и статус
-        document.addEventListener("visibilitychange", () => {
-            if (document.visibilityState === "visible" && window.AppState.isAuthorized) {
-                if (typeof loadReachTasks === "function") loadReachTasks();
-                if (typeof fetchNewMessages === "function") fetchNewMessages();
-            }
-        });
-
-        checkDeviceAuthorization();
-    });
-
-    if ("serviceWorker" in navigator) {
-        window.addEventListener("load", () => {
-            navigator.serviceWorker.register("./sw.js").catch(() => {});
-        });
-    }
-</script>
+<script src="./sw-init.js"></script>
 </body>
 </html>
