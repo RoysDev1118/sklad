@@ -895,9 +895,9 @@ async function loadWarehouseStats() {
         const pageSize = 1000;
 
         while (true) {
-            const url = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?select=id,address,title,quantity,purpose,status&order=id.asc`;
+            const url = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?select=id,address,title,quantity,purpose,status&order=id.asc&limit=${pageSize}&offset=${offset}`;
             const res = await supabaseFetch(url, {
-                headers: { ...getSupabaseHeaders(), "Range": `${offset}-${offset + pageSize - 1}` },
+                headers: getSupabaseHeaders(),
                 isUserAction: true
             });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
