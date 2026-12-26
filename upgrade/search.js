@@ -1,109 +1,49 @@
-// === УТИЛИТЫ НОРМАЛИЗАЦИИ АДРЕСА И ПРОВЕРКИ БРАКА ===
-function normalizeAddressInput(raw) {
-    let val = String(raw || "").trim();
-    if (!val) return "";
-    if (val.startsWith("#")) return val;
+let currentMetaBaseHtml = "Загрузка данных об актуальности базы...";
 
-    // Заменяем русскую 'х' на латинскую 'x'
-    val = val.replace(/х/gi, "x");
-
-    // Автоподстановка дефисов для слитного ввода 4 цифр (например: 2143 -> 2-14-3 или 2xx3 -> 2-xx-3)
-    const compactMatch = val.match(/^(\d)([\dxX]{2})(\d)$/);
-    if (compactMatch) {
-        return `${compactMatch[1]}-${compactMatch[2].toLowerCase()}-${compactMatch[3]}`;
-    }
-
-    // Если это стеллажный адрес с дефисами — приводим маску xx к нижнему регистру
-    if (val.includes("-")) {
-        return val.toLowerCase();
-    }
-
-    // Короткие зоны (ЗП, КБ) приводим к верхнему регистру
-    return val.toUpperCase();
-}
-
-function isDefectOrQuarantine(item) {
-    const purpose = String(item.purpose || "").toLowerCase();
-    const title = String(item.title || "").toLowerCase();
-    return purpose.includes("брак") || purpose.includes("карантин") || title.includes("брак") || title.includes("карантин");
-}
-
-function shouldShowDefects() {
-    return localStorage.getItem(window.APP_CONFIG.STORAGE_KEYS.SHOW_DEFECTS) === "true";
-}
-
-function isValidStockRow(item) {
-    if (!item || !item.title) return false;
-    const t = String(item.title).trim().toUpperCase();
-    return t !== "" && t !== "EMPTY";
-}
-
-// === БЫСТРЫЙ ПЕРЕХОД В ПОИСК ИЗ КАРТОЧЕК (ПУНКТЫ 5 И 5.1) ===
-function jumpToSearch(queryValue) {
-    const input = document.getElementById("addressInput");
-    const clearBtn = document.getElementById("clearInputBtn");
-    if (!input) return;
-
-    input.value = String(queryValue || "").trim();
-    if (clearBtn) {
-        clearBtn.style.display = input.value ? "flex" : "none";
-    }
-    triggerHaptic(35);
-    searchAddress();
-    window.scrollTo({ top: 0, behavior: "smooth" });
-}
-
-// === ОЧИСТКА РАБОЧЕЙ ОБЛАСТИ ПОИСКА ===
-function resetSearchWorkspace() {
-    const resultCard = document.getElementById("resultCard");
-    const analogsSection = document.getElementById("analogsSection");
-    const errorBox = document.getElementById("errorBox");
-    if (resultCard) { resultCard.style.display = "none"; resultCard.innerHTML = ""; }
-    if (analogsSection) analogsSection.style.display = "none";
-    if (errorBox) errorBox.style.display = "none";
-}
-
-// === ЗАГРУЗКА МЕТАДАННЫХ БАЗЫ (ВРЕМЯ ВЫГРУЗКИ ИЗ EXCEL) ===
-async function loadDatabaseMetadata() {
+// === ЗАГРУЗКА ДАТЫ АКТУАЛЬНОСТИ ОСТАТКОВ (sync_meta: date_load, name_nsgp) ===
+async function loadMetaSyncData() {
     const metaText = document.getElementById("metaSyncText");
-    const metaBar = document.getElementById("metaSyncBar");
-    if (!metaText || !metaBar) return;
+    if (!metaText) return;
 
     try {
-        const url = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/sync_meta?select=*&limit=1`;
-        const res = await supabaseFetch(url, {
+        const response = await supabaseFetch(`${window.APP_CONFIG.SUPABASE_URL}/rest/v1/sync_meta?id=eq.1`, {
             headers: getSupabaseHeaders(),
             isUserAction: false
         });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (data && data.length > 0 && data[0].last_sync) {
-            const syncDate = new Date(data[0].last_sync);
-            const ageMs = Date.now() - syncDate.getTime();
-            const isStale = ageMs > window.APP_CONFIG.STALE_THRESHOLD_MS;
-
-            const formatted = syncDate.toLocaleString("ru-RU", {
-                timeZone: "Europe/Moscow",
-                day: "2-digit",
-                month: "2-digit",
-                hour: "2-digit",
-                minute: "2-digit"
-            });
-
-            metaText.textContent = isStale
-                ? `⚠️ База выгружена: ${formatted} МСК (Устарела!)`
-                : `🕒 База выгружена: ${formatted} МСК`;
-            metaBar.classList.toggle("stale", isStale);
+        const data = await response.json();
+        if (data && data.length > 0) {
+            const meta = data[0];
+            const dateObj = new Date(meta.date_load);
+            const formattedDate = dateObj.toLocaleDateString("ru-RU", { timeZone: "UTC" }) + " " +
+                                  dateObj.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+            currentMetaBaseHtml = `База от: <strong>${formattedDate}</strong> | Файл: <strong>${escapeHtml(meta.name_nsgp || "—")}</strong>`;
+        } else {
+            currentMetaBaseHtml = "Данные об актуальности базы отсутствуют.";
         }
-    } catch (_) {}
+    } catch (err) {
+        console.error("Ошибка загрузки метаданных:", err);
+        currentMetaBaseHtml = "Не удалось загрузить время актуальности базы.";
+    }
+    metaText.innerHTML = currentMetaBaseHtml;
 }
 
-// === ФОНОВАЯ ПОДГРУЗКА ОСОБЫХ ЗОН ДЛЯ «БАРАБАНА» ===
-async function preloadSpecialZones() {
+// === ОДНОКРАТНАЯ ЛЁГКАЯ ПОДГРУЗКА ОСОБЫХ ЗОН ДЛЯ «БАРАБАНА» ===
+async function loadSpecialZonesOnce() {
     try {
-        const url = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?select=address`;
+        const cached = localStorage.getItem("wms_cached_special_zones");
+        if (cached) {
+            const parsed = JSON.parse(cached);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+                window.AppState.detectedSpecialZones = parsed;
+            }
+        }
+    } catch (_) {}
+
+    // Запрашиваем только адреса без дефиса (короткие зоны), чтобы не тянуть всю базу
+    try {
+        const url = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?select=address&address=not.like.*-*`;
         const res = await supabaseFetch(url, {
-            headers: getSupabaseHeaders(),
+            headers: { ...getSupabaseHeaders(), "Range": "0-9999" },
             isUserAction: false
         });
         if (!res.ok) return;
@@ -114,490 +54,830 @@ async function preloadSpecialZones() {
 
 function updateDetectedSpecialZonesFromRows(rows) {
     if (!Array.isArray(rows)) return;
-    const zonesSet = new Set(window.APP_CONFIG.DEFAULT_SPECIAL_ZONES);
+    const zonesSet = new Set(window.APP_CONFIG.DEFAULT_SPECIAL_ZONES || ["ЗП", "КБ"]);
     rows.forEach(r => {
         const addr = String(r.address || "").trim().toUpperCase();
         if (addr && !addr.includes("-") && addr.length <= 3) {
             zonesSet.add(addr);
         }
     });
-    window.AppState.detectedSpecialZones = Array.from(zonesSet);
-}
-
-// === ГЛАВНАЯ ТОЧКА ВХОДА ПОИСКА ===
-async function searchAddress() {
-    const inputEl = document.getElementById("addressInput");
-    const loader = document.getElementById("loaderBox");
-    const errorBox = document.getElementById("errorBox");
-    const resultCard = document.getElementById("resultCard");
-    const analogsSection = document.getElementById("analogsSection");
-
-    const rawVal = inputEl ? inputEl.value : "";
-    const query = normalizeAddressInput(rawVal);
-    if (!query) return;
-
-    if (inputEl && query !== rawVal.trim()) {
-        inputEl.value = query;
-    }
-
-    errorBox.style.display = "none";
-    resultCard.style.display = "none";
-    resultCard.innerHTML = "";
-    analogsSection.style.display = "none";
-    loader.style.display = "block";
-
+    const list = Array.from(zonesSet);
+    window.AppState.detectedSpecialZones = list;
     try {
-        if (query.startsWith("#")) {
-            const artQuery = query.substring(1).trim();
-            if (!artQuery) {
-                loader.style.display = "none";
-                return;
-            }
-            await executeArticleSearch(artQuery);
-        } else if (query.toLowerCase().includes("xx")) {
-            await executeHybridSearch(query.toLowerCase());
-        } else {
-            window.AppState.lastSearchedAddress = query;
-            await executeExactAddressSearch(query);
-        }
-    } catch (err) {
-        errorBox.textContent = `❌ Ошибка поиска: ${err.message}`;
-        errorBox.style.display = "block";
-    } finally {
-        loader.style.display = "none";
+        localStorage.setItem("wms_cached_special_zones", JSON.stringify(list));
+    } catch (_) {}
+}
+
+// === УПРАВЛЕНИЕ ПОЛЕМ ВВОДА, ПЕРЕКЛЮЧАТЕЛЕМ # И КНОПКОЙ ОЧИСТКИ ===
+function syncHashBtnState() {
+    const input = document.getElementById("addressInput");
+    const btn = document.getElementById("toggleHashBtn");
+    const clearBtn = document.getElementById("clearInputBtn");
+    if (!input) return;
+
+    const val = input.value;
+    const isHashMode = val.trim().startsWith("#");
+
+    if (btn) btn.classList.toggle("is-active", isHashMode);
+    input.placeholder = isHashMode ? "Артикул" : "Ячейка / 1-xx-1 / #Арт";
+
+    if (clearBtn) {
+        clearBtn.style.display = val.length > 0 ? "flex" : "none";
     }
 }
 
-// === 1. ТОЧНЫЙ ПОИСК ПО ЯЧЕЙКЕ ИЛИ ЗОНЕ ===
-async function executeExactAddressSearch(address) {
-    const url = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?address=eq.${encodeURIComponent(address)}&order=id.asc`;
-    const res = await supabaseFetch(url, {
-        headers: getSupabaseHeaders(),
-        isUserAction: true
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-    const rows = await res.json();
-    const validItems = rows.filter(isValidStockRow);
-
-    const errorBox = document.getElementById("errorBox");
-    const resultCard = document.getElementById("resultCard");
-
-    if (validItems.length === 0) {
-        errorBox.textContent = `Ячейка / зона «${address}» пуста или не найдена.`;
-        errorBox.style.display = "block";
-        return;
-    }
-
-    const isShortZone = !address.includes("-") && address.length <= 3;
-
-    if (isShortZone) {
-        renderShortZoneItems(address, validItems);
+function toggleHashPrefix() {
+    const input = document.getElementById("addressInput");
+    if (!input) return;
+    triggerVibration(30);
+    const val = input.value;
+    if (val.startsWith("#")) {
+        input.value = val.slice(1);
     } else {
-        const isMixCell = validItems.length > 1 || validItems.some(i => String(i.purpose || "").startsWith("СБХран"));
-        resultCard.innerHTML = validItems
-            .map(item => renderItemCard(item, { isMix: isMixCell, showJumpAddr: false, showJumpArt: isMixCell }))
-            .join("");
-        resultCard.style.display = "block";
-
-        // Подгружаем аналоги по первому небракованному товару
-        const mainItem = validItems.find(i => !isDefectOrQuarantine(i)) || validItems[0];
-        if (mainItem && mainItem.article) {
-            await loadAnalogs(mainItem.article, address);
-        }
+        input.value = "#" + val;
     }
+    syncHashBtnState();
+    input.focus();
 }
 
-// Отрисовка безадресной зоны (ЗП, КБ) с группировкой сборных палетов СБХран / СБХран+
-function renderShortZoneItems(zoneName, items) {
-    const resultCard = document.getElementById("resultCard");
-    const showDefects = shouldShowDefects();
+function clearSearchInput() {
+    const input = document.getElementById("addressInput");
+    if (input) {
+        input.value = "";
+        input.focus();
+    }
+    syncHashBtnState();
+    clearSearchResults();
+}
 
-    // Группируем палеты: СБХран открывает группу, следующие за ним СБХран+ входят в неё
-    const groups = [];
-    let currentMixGroup = null;
-
-    items.forEach(item => {
-        const purp = String(item.purpose || "").trim();
-        if (purp === "СБХран") {
-            currentMixGroup = { type: "mix", headerItem: item, items: [item] };
-            groups.push(currentMixGroup);
-        } else if (purp === "СБХран+" && currentMixGroup) {
-            currentMixGroup.items.push(item);
-        } else {
-            currentMixGroup = null;
-            groups.push({ type: "mono", items: [item] });
-        }
-    });
-
-    const filteredGroups = showDefects
-        ? groups
-        : groups.filter(g => !g.items.every(isDefectOrQuarantine));
-
-    if (filteredGroups.length === 0) {
-        const errorBox = document.getElementById("errorBox");
-        errorBox.textContent = `В зоне «${zoneName}» нет доступного товара (позиции Брак/Карантин скрыты в настройках).`;
-        errorBox.style.display = "block";
+function openAddressDrumModal() {
+    triggerVibration(30);
+    const input = document.getElementById("addressInput");
+    if (!window.AddressDrum) {
+        showError("Модуль «Барабан» не загружен. Обновите страницу.");
         return;
     }
-
-    let html = `<div style="font-size: 13px; font-weight: bold; color: #007aff; margin-bottom: 10px;">📍 Зона ${escapeHtml(zoneName)} (палет: ${filteredGroups.length})</div>`;
-
-    filteredGroups.forEach(group => {
-        if (group.type === "mono") {
-            html += renderItemCard(group.items[0], { isMix: false, showJumpAddr: false, showJumpArt: false });
-        } else {
-            const mixKey = `${zoneName}_${group.headerItem.id}`;
-            const isExpanded = window.AppState.expandedMixBoxes.has(mixKey);
-
-            if (!isExpanded) {
-                html += `
-                    <div class="result-item mix-highlight">
-                        <div class="result-label">Сборный палет в зоне ${escapeHtml(zoneName)} <span class="mix-tag">СБОРНЫЙ (${group.items.length} поз.)</span></div>
-                        <div class="result-value">Состав скрыт для защиты от пересорта</div>
-                        <button class="btn-expand" onclick="expandMixBox('${escapeHtml(mixKey)}')">📦 Показать состав палета (${group.items.length})</button>
-                    </div>
-                `;
-            } else {
-                html += group.items
-                    .map(subItem => renderItemCard(subItem, { isMix: true, showJumpAddr: false, showJumpArt: true }))
-                    .join("");
-            }
+    window.AddressDrum.open(input ? input.value : "", (selectedAddress) => {
+        if (input) {
+            input.value = selectedAddress;
+            syncHashBtnState();
         }
+        triggerManualSearch();
     });
-
-    resultCard.innerHTML = html;
-    resultCard.style.display = "block";
 }
 
-function expandMixBox(mixKey) {
-    window.AppState.expandedMixBoxes.add(mixKey);
-    triggerHaptic(30);
+function triggerManualSearch() {
+    triggerVibration(50);
+    syncHashBtnState();
     searchAddress();
 }
 
-// === 2. ПОИСК ПО АРТИКУЛУ (#артикул) ===
-async function executeArticleSearch(artQuery) {
-    const url = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?article=ilike.*${encodeURIComponent(artQuery)}*&order=address.asc`;
-    const res = await supabaseFetch(url, {
-        headers: getSupabaseHeaders(),
-        isUserAction: true
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-    const rows = await res.json();
-    let validItems = rows.filter(isValidStockRow);
-
-    if (!shouldShowDefects()) {
-        validItems = validItems.filter(i => !isDefectOrQuarantine(i));
-    }
-
-    const errorBox = document.getElementById("errorBox");
-    const resultCard = document.getElementById("resultCard");
-
-    if (validItems.length === 0) {
-        errorBox.textContent = `Товар с артикулом «${artQuery}» не найден.`;
-        errorBox.style.display = "block";
-        return;
-    }
-
-    // Проверяем, какие ячейки являются сборными (в них >1 позиции или СБХран)
-    const uniqueAddresses = [...new Set(validItems.map(i => i.address))];
-    const mixAddressesSet = new Set();
-
-    try {
-        const addrFilter = uniqueAddresses.map(a => `"${a}"`).join(",");
-        const checkUrl = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?address=in.(${encodeURIComponent(addrFilter)})&select=address,title,purpose`;
-        const checkRes = await supabaseFetch(checkUrl, {
-            headers: getSupabaseHeaders(),
-            isUserAction: false
-        });
-        if (checkRes.ok) {
-            const allInCells = await checkRes.json();
-            const countByAddr = {};
-            allInCells.filter(isValidStockRow).forEach(r => {
-                countByAddr[r.address] = (countByAddr[r.address] || 0) + 1;
-                if (String(r.purpose || "").startsWith("СБХран")) {
-                    mixAddressesSet.add(r.address);
-                }
-            });
-            Object.keys(countByAddr).forEach(a => {
-                if (countByAddr[a] > 1) mixAddressesSet.add(a);
-            });
-        }
-    } catch (_) {}
-
-    // Сортировка FIFO / FEFO (дата производства, затем меньший остаток)
-    validItems.sort((a, b) => {
-        const defA = isDefectOrQuarantine(a) ? 1 : 0;
-        const defB = isDefectOrQuarantine(b) ? 1 : 0;
-        if (defA !== defB) return defA - defB;
-
-        const dA = a.prod_date || "9999-12-31";
-        const dB = b.prod_date || "9999-12-31";
-        if (dA !== dB) return dA.localeCompare(dB);
-
-        return (Number(a.quantity) || 0) - (Number(b.quantity) || 0);
-    });
-
-    let html = `<div style="font-size: 13px; font-weight: bold; color: #007aff; margin-bottom: 10px;">🔎 Найдено мест хранения: ${validItems.length}</div>`;
-    html += validItems
-        .map(item => renderItemCard(item, {
-            isMix: mixAddressesSet.has(item.address),
-            showJumpAddr: true,
-            showJumpArt: false
-        }))
-        .join("");
-
-    resultCard.innerHTML = html;
-    resultCard.style.display = "block";
+function jumpToSearch(queryValue) {
+    const input = document.getElementById("addressInput");
+    if (!input) return;
+    input.value = String(queryValue || "").trim();
+    syncHashBtnState();
+    triggerVibration(35);
+    searchAddress();
+    window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-// === 3. ГИБРИДНЫЙ ПОИСК ПО МАСКЕ XX (например: 2-xx-1) ===
-async function executeHybridSearch(maskPattern) {
-    const sqlLike = maskPattern.replace(/xx/g, "%");
-    const url = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?address=ilike.${encodeURIComponent(sqlLike)}&order=address.asc,id.asc`;
-    const res = await supabaseFetch(url, {
-        headers: getSupabaseHeaders(),
-        isUserAction: true
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+function clearSearchResults() {
+    const addressInput = document.getElementById("addressInput");
+    if (addressInput) addressInput.value = "";
+    syncHashBtnState();
 
-    const rows = await res.json();
-    let validItems = rows.filter(isValidStockRow);
+    const addressHeader = document.getElementById("addressHeader");
+    if (addressHeader) addressHeader.style.display = "none";
 
-    if (!shouldShowDefects()) {
-        validItems = validItems.filter(i => !isDefectOrQuarantine(i));
-    }
+    const productsContainer = document.getElementById("productsContainer");
+    if (productsContainer) productsContainer.innerHTML = "";
 
-    const errorBox = document.getElementById("errorBox");
-    const resultCard = document.getElementById("resultCard");
-
-    if (validItems.length === 0) {
-        errorBox.textContent = `По маске «${maskPattern}» занятых ячеек не найдено.`;
-        errorBox.style.display = "block";
-        return;
-    }
-
-    // Определяем сборные ячейки в выборке
-    const countByAddr = {};
-    const mixAddrSet = new Set();
-    validItems.forEach(r => {
-        countByAddr[r.address] = (countByAddr[r.address] || 0) + 1;
-        if (String(r.purpose || "").startsWith("СБХран")) mixAddrSet.add(r.address);
-    });
-    Object.keys(countByAddr).forEach(a => {
-        if (countByAddr[a] > 1) mixAddrSet.add(a);
-    });
-
-    let html = `<div style="font-size: 13px; font-weight: bold; color: #007aff; margin-bottom: 10px;">🧩 Найдено позиций по маске «${escapeHtml(maskPattern)}»: ${validItems.length}</div>`;
-
-    // В гибридном поиске каждая карточка получает кнопки перехода как по ячейке, так и по артикулу (Пункт 5)
-    html += validItems
-        .map(item => renderItemCard(item, {
-            isMix: mixAddrSet.has(item.address),
-            showJumpAddr: true,
-            showJumpArt: true
-        }))
-        .join("");
-
-    resultCard.innerHTML = html;
-    resultCard.style.display = "block";
-}
-
-// === УНИВЕРСАЛЬНЫЙ РЕНДЕР КАРТОЧКИ ТОВАРА ===
-function renderItemCard(item, opts = {}) {
-    const { isMix = false, showJumpAddr = false, showJumpArt = false } = opts;
-    const isDefect = isDefectOrQuarantine(item);
-    const isLocked = (item.status === "locked");
-    const canWork = window.AppState.isAuthorized && !window.AppState.isDemoMode &&
-        (window.AppState.pickerStatus === "работаю" || window.AppState.isDesktopMode);
-
-    let cardClass = "result-item";
-    if (isDefect) cardClass += " defect-highlight";
-    else if (isMix) cardClass += " mix-highlight";
-
-    let tagsHtml = "";
-    if (isMix) tagsHtml += `<span class="mix-tag">СБОРНАЯ</span>`;
-    if (isDefect) tagsHtml += `<span class="defect-tag">${escapeHtml(item.purpose || "БРАК")}</span>`;
-    if (isLocked) tagsHtml += `<span class="locked-tag">В РАБОТЕ</span>`;
-
-    const addrJumpBtn = showJumpAddr
-        ? `<button type="button" class="jump-search-btn addr-jump" onclick="jumpToSearch('${escapeHtml(item.address)}')" title="Открыть ячейку">🔎 В ячейку</button>`
-        : "";
-
-    const hasArticle = item.article && String(item.article).trim() !== "" && String(item.article).trim() !== "—";
-    const artJumpBtn = (showJumpArt && hasArticle)
-        ? `<button type="button" class="jump-search-btn art-jump" onclick="jumpToSearch('#${escapeHtml(String(item.article).trim())}')" title="Найти все места этого артикула">🔎 По арт.</button>`
-        : "";
-
-    const qtyDisplay = (item.quantity !== null && item.quantity !== undefined && item.quantity !== "")
-        ? `${item.quantity} шт.`
-        : "Не указано";
-
-    let actionBtnHtml = "";
-    if (canWork && !isDefect) {
-        if (isLocked) {
-            actionBtnHtml = `<button class="btn-claim" disabled>🔒 Палета уже в работе</button>`;
-        } else {
-            actionBtnHtml = `<button class="btn-claim" onclick="promptClaimItem(${item.id})">📦 Забрать в работу</button>`;
-        }
-    }
-
-    return `
-        <div class="${cardClass}">
-            <div class="result-label">Адрес хранения ${tagsHtml}</div>
-            <div class="value-with-jump">
-                <div class="result-value" style="color: #007aff; font-size: 18px;">${escapeHtml(item.address)}</div>
-                ${addrJumpBtn}
-            </div>
-
-            <div class="result-label" style="margin-top: 8px;">Наименование</div>
-            <div class="result-value">${escapeHtml(item.title)}</div>
-
-            <div class="result-label" style="margin-top: 8px;">Артикул</div>
-            <div class="value-with-jump">
-                <div><span class="article-badge">${hasArticle ? escapeHtml(item.article) : "Без артикула"}</span></div>
-                ${artJumpBtn}
-            </div>
-
-            <div style="display: flex; gap: 16px; margin-top: 8px; flex-wrap: wrap;">
-                <div>
-                    <div class="result-label">Остаток</div>
-                    <div class="result-value" style="color: #34c759;">${escapeHtml(qtyDisplay)}</div>
-                </div>
-                <div>
-                    <div class="result-label">Дата пр-ва</div>
-                    <div class="result-value">${formatDate(item.prod_date)}</div>
-                </div>
-                <div>
-                    <div class="result-label">Назначение</div>
-                    <div class="result-value">${escapeHtml(item.purpose || "—")}</div>
-                </div>
-            </div>
-            ${actionBtnHtml}
-        </div>
-    `;
-}
-
-// === ПОИСК АЛЬТЕРНАТИВНЫХ ЯЧЕЕК (АНАЛОГОВ) ===
-async function loadAnalogs(article, excludeAddress) {
     const analogsSection = document.getElementById("analogsSection");
+    if (analogsSection) analogsSection.style.display = "none";
+
     const analogsList = document.getElementById("analogsList");
-    if (!analogsSection || !analogsList) return;
+    if (analogsList) analogsList.innerHTML = "";
+
+    const errorBlock = document.getElementById("errorBlock");
+    if (errorBlock) errorBlock.style.display = "none";
+
+    const warningHintBlock = document.getElementById("warningHintBlock");
+    if (warningHintBlock) warningHintBlock.style.display = "none";
+}
+
+// === ФИЛЬТР И СОРТИРОВКА КАЧЕСТВА (КАРАНТИН / БРАК) ===
+function isQualityFilterEnabled() {
+    const toggle = document.getElementById("showDefectQuarantineToggle");
+    return toggle ? toggle.checked : false;
+}
+
+function normalizeQualityStatus(rawStatus) {
+    if (!rawStatus) return "";
+    const s = String(rawStatus).trim().toLowerCase();
+    if (s === "карантин") return "Карантин";
+    if (s === "брак") return "Брак";
+    return "";
+}
+
+function getQualityPriority(item) {
+    const q = normalizeQualityStatus(item.quality_status);
+    if (q === "Карантин") return 1;
+    if (q === "Брак") return 2;
+    return 0;
+}
+
+function sortProductsWithQuality(items) {
+    return [...items].sort((a, b) => {
+        const qA = getQualityPriority(a);
+        const qB = getQualityPriority(b);
+        if (qA !== qB) return qA - qB;
+
+        const dateA = a.production_date ? new Date(a.production_date).getTime() : Infinity;
+        const dateB = b.production_date ? new Date(b.production_date).getTime() : Infinity;
+        if (dateA !== dateB) return dateA - dateB;
+
+        return (a.quantity !== null ? a.quantity : 0) - (b.quantity !== null ? b.quantity : 0);
+    });
+}
+
+function onQualityFilterChanged() {
+    const enabled = isQualityFilterEnabled();
+    const indicator = document.getElementById("qualityModeIndicator");
+    if (indicator) {
+        indicator.style.display = enabled ? "block" : "none";
+    }
+    const currentInput = document.getElementById("addressInput").value.trim();
+    if (currentInput) {
+        searchAddress();
+    }
+}
+
+// === ГЛАВНЫЙ МАРШРУТИЗАТОР ПОИСКА ===
+async function searchAddress() {
+    if (typeof hideChangelogDrawer === "function") hideChangelogDrawer();
+    let inputValue = document.getElementById("addressInput").value.trim();
+
+    document.getElementById("addressHeader").style.display = "none";
+    document.getElementById("productsContainer").innerHTML = "";
+    document.getElementById("analogsSection").style.display = "none";
+    document.getElementById("analogsList").innerHTML = "";
+    document.getElementById("errorBlock").style.display = "none";
+    document.getElementById("warningHintBlock").style.display = "none";
+
+    if (!inputValue) {
+        showError("Пожалуйста, введите или отсканируйте данные");
+        playErrorBeep();
+        return;
+    }
+
+    if (inputValue.startsWith("#")) {
+        const cleanSku = inputValue.substring(1).trim();
+        if (!cleanSku) {
+            showError("Артикул после # не может быть пустым");
+            playErrorBeep();
+            return;
+        }
+        await executeSkuSearch(cleanSku);
+        return;
+    }
+
+    if (inputValue.length <= 3) {
+        await executeCellSearch(inputValue.toUpperCase());
+        return;
+    }
+
+    if (!inputValue.includes("-")) {
+        let clean = inputValue.toLowerCase();
+        if (clean.length === 4) {
+            inputValue = `${clean.charAt(0)}-${clean.substring(1, 3)}-${clean.charAt(3)}`;
+        } else if (clean.length === 5) {
+            inputValue = `${clean.substring(0, 2)}-${clean.substring(2, 4)}-${clean.charAt(4)}`;
+        }
+    }
+
+    if (inputValue.toLowerCase().includes("хх") || inputValue.toLowerCase().includes("xx")) {
+        const dbSearchMask = inputValue.toLowerCase().replace(/x/g, "%").replace(/х/g, "%");
+        await executeHybridSearch(dbSearchMask, inputValue);
+        return;
+    }
+
+    await executeCellSearch(inputValue);
+}
+
+// === 1. ПОИСК ПО ТОЧНОЙ ЯЧЕЙКЕ ИЛИ ОСОБОЙ ЗОНЕ ===
+async function executeCellSearch(addressValue) {
+    const addressHeader = document.getElementById("addressHeader");
+    const productsContainer = document.getElementById("productsContainer");
+    const analogsSection = document.getElementById("analogsSection");
+    const showBad = isQualityFilterEnabled();
 
     try {
-        const url = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?article=eq.${encodeURIComponent(article)}&address=neq.${encodeURIComponent(excludeAddress)}`;
-        const res = await supabaseFetch(url, {
+        const response = await supabaseFetch(`${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?address=eq.${encodeURIComponent(addressValue)}`, {
             headers: getSupabaseHeaders(),
-            isUserAction: false
+            isUserAction: true
         });
-        if (!res.ok) return;
+        if (!response.ok) throw new Error(`Ошибка сервера: ${response.status}`);
+        let targetData = await response.json();
 
-        let rows = await res.json();
-        rows = rows.filter(isValidStockRow);
-
-        if (!shouldShowDefects()) {
-            rows = rows.filter(i => !isDefectOrQuarantine(i));
-        }
-
-        if (rows.length === 0) {
-            analogsSection.style.display = "none";
+        let allValidItems = targetData.filter(item => item.title && item.title.trim() !== "" && item.title.trim().toUpperCase() !== "EMPTY");
+        if (allValidItems.length === 0) {
+            showError(`Ячейка или зона "${addressValue}" пуста или не существует.`);
+            playErrorBeep();
             return;
         }
 
-        // Проверяем сборность аналогов
-        const addrs = [...new Set(rows.map(r => r.address))];
-        const mixSet = new Set();
-        try {
-            const addrFilter = addrs.map(a => `"${a}"`).join(",");
-            const checkUrl = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?address=in.(${encodeURIComponent(addrFilter)})&select=address,title,purpose`;
-            const checkRes = await supabaseFetch(checkUrl, {
+        let validItems = showBad
+            ? allValidItems
+            : allValidItems.filter(item => normalizeQualityStatus(item.quality_status) === "");
+
+        if (validItems.length === 0 && !showBad) {
+            showWarningHint(`В ячейке/зоне "${addressValue}" нет доступного товара (найдены позиции в статусе Карантин или Брак — включите фильтр во вкладке «⚙️ Настройки», чтобы увидеть).`);
+            return;
+        }
+
+        // Точечное раскрытие конкретного сборного палета (Пункт из 1.9.0)
+        let isExplicitlyExpanded = false;
+        if (window.nextSearchTargetIds && Array.isArray(window.nextSearchTargetIds)) {
+            validItems = validItems.filter(item => window.nextSearchTargetIds.includes(item.id));
+            window.nextSearchTargetIds = null;
+            isExplicitlyExpanded = true;
+        }
+
+        document.getElementById("targetAddressTitle").innerText = addressValue.toUpperCase();
+        addressHeader.style.display = "block";
+
+        const isUnstructuredZone = addressValue.length <= 3;
+
+        if (isUnstructuredZone) {
+            validItems.sort((a, b) => a.id - b.id);
+
+            if (isExplicitlyExpanded) {
+                const sortedExpanded = sortProductsWithQuality(validItems);
+                sortedExpanded.forEach(targetItem => {
+                    // В раскрытом сборном палете добавляем кнопку быстрого перехода по артикулу (Пункт 5.1)
+                    renderItemCard(productsContainer, targetItem, true, { showJumpArt: true });
+                });
+            } else {
+                let i = 0;
+                let groupCounter = 1;
+                let normalCards = [];
+                let quarantineCards = [];
+                let defectCards = [];
+
+                while (i < validItems.length) {
+                    let currentItem = validItems[i];
+                    let purpose = (currentItem.purpose || "").trim();
+
+                    if (purpose === "СБХран") {
+                        let mixBlockItems = [currentItem];
+                        i++;
+                        while (i < validItems.length && (validItems[i].purpose || "").trim() === "СБХран+") {
+                            mixBlockItems.push(validItems[i]);
+                            i++;
+                        }
+
+                        const stringifiedIds = JSON.stringify(mixBlockItems.map(item => item.id));
+                        const hasDefect = mixBlockItems.some(b => normalizeQualityStatus(b.quality_status) === "Брак");
+                        const hasQuarantine = mixBlockItems.some(b => normalizeQualityStatus(b.quality_status) === "Карантин");
+
+                        let qTag = "";
+                        if (hasDefect) qTag += ' <span class="quality-badge defect" style="margin-bottom:0;">🛑 БРАК</span>';
+                        if (hasQuarantine) qTag += ' <span class="quality-badge quarantine" style="margin-bottom:0;">⚠️ КАРАНТИН</span>';
+
+                        const htmlBlock = `
+                            <div class="result-card multi-item" style="border-left-color: #ff9500; background-color: #fff9f0;">
+                                <div class="result-item" style="font-size: 16px; color: #ff9500;"><strong>📍 Зона:</strong> <span style="font-weight: bold;">${escapeHtml(currentItem.address)}</span></div>
+                                <div class="result-item" style="font-weight: bold; color: #d97706; margin-top: 5px;">⚠️ СБОРНЫЙ ПАЛЕТ №${groupCounter} (${mixBlockItems.length} поз.) ${qTag}</div>
+                                <div class="result-item" style="font-size: 12px; color: #7f8c8d;">Содержит артикулы: ${mixBlockItems.map(b => escapeHtml(b.sku || "без арт.")).join(", ")}</div>
+                                <button onclick='quickViewCell("${escapeHtml(currentItem.address)}", ${stringifiedIds})' style="margin-top:8px; width:100%; padding:8px; background:#ff9500; color:white; border:none; border-radius:6px; font-weight:bold; cursor:pointer; font-size:13px;">🔎 Раскрыть только этот палет</button>
+                            </div>`;
+
+                        if (hasDefect) defectCards.push(htmlBlock);
+                        else if (hasQuarantine) quarantineCards.push(htmlBlock);
+                        else normalCards.push(htmlBlock);
+
+                        groupCounter++;
+                    } else {
+                        const tempDiv = document.createElement("div");
+                        renderItemCard(tempDiv, currentItem, false);
+                        const q = normalizeQualityStatus(currentItem.quality_status);
+                        if (q === "Брак") defectCards.push(tempDiv.innerHTML);
+                        else if (q === "Карантин") quarantineCards.push(tempDiv.innerHTML);
+                        else normalCards.push(tempDiv.innerHTML);
+                        i++;
+                    }
+                }
+                productsContainer.innerHTML = normalCards.join("") + quarantineCards.join("") + defectCards.join("");
+            }
+            analogsSection.style.display = "none";
+        } else {
+            const isMixCell = validItems.length > 1 || validItems.some(i => (i.purpose || "").trim().startsWith("СБХран"));
+            const sortedCellItems = sortProductsWithQuality(validItems);
+            sortedCellItems.forEach(targetItem => {
+                renderItemCard(productsContainer, targetItem, isMixCell, { showJumpArt: isMixCell });
+            });
+
+            const singleProductTitle = sortedCellItems[0].title;
+            const responseAnalogs = await supabaseFetch(`${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?title=eq.${encodeURIComponent(singleProductTitle)}&address=neq.${encodeURIComponent(addressValue)}`, {
                 headers: getSupabaseHeaders(),
                 isUserAction: false
             });
-            if (checkRes.ok) {
-                const allRows = await checkRes.json();
-                const counts = {};
-                allRows.filter(isValidStockRow).forEach(r => {
-                    counts[r.address] = (counts[r.address] || 0) + 1;
-                    if (String(r.purpose || "").startsWith("СБХран")) mixSet.add(r.address);
-                });
-                Object.keys(counts).forEach(a => { if (counts[a] > 1) mixSet.add(a); });
-            }
-        } catch (_) {}
+            let analogsData = await responseAnalogs.json();
 
-        // Сортировка FIFO / FEFO (обычные -> дата -> остаток -> брак в конец)
-        rows.sort((a, b) => {
-            const defA = isDefectOrQuarantine(a) ? 1 : 0;
-            const defB = isDefectOrQuarantine(b) ? 1 : 0;
-            if (defA !== defB) return defA - defB;
-
-            const dA = a.prod_date || "9999-12-31";
-            const dB = b.prod_date || "9999-12-31";
-            if (dA !== dB) return dA.localeCompare(dB);
-
-            return (Number(a.quantity) || 0) - (Number(b.quantity) || 0);
-        });
-
-        const canWork = window.AppState.isAuthorized && !window.AppState.isDemoMode &&
-            (window.AppState.pickerStatus === "работаю" || window.AppState.isDesktopMode);
-
-        analogsList.innerHTML = rows.map(item => {
-            const isMix = mixSet.has(item.address);
-            const isDefect = isDefectOrQuarantine(item);
-            const isLocked = (item.status === "locked");
-
-            let cardCls = "analog-card";
-            if (isDefect) cardCls += " defect-analog";
-            else if (isMix) cardCls += " mix-analog";
-
-            let badges = "";
-            if (isMix) badges += `<span class="mix-tag">СБОРНАЯ</span>`;
-            if (isDefect) badges += `<span class="defect-tag">${escapeHtml(item.purpose || "БРАК")}</span>`;
-            if (isLocked) badges += `<span class="locked-tag">В РАБОТЕ</span>`;
-
-            const maxQty = Number(item.quantity) || 1;
-            let actionRowHtml = "";
-
-            if (canWork && !isDefect) {
-                if (isLocked) {
-                    actionRowHtml = `<div style="margin-top: 8px; font-size: 12px; color: #ff3b30; font-weight: bold;">🔒 Заблокировано другим сотрудником</div>`;
-                } else {
-                    // Пункт 4: выровненные поле ввода количества и кнопка «Забрать»
-                    actionRowHtml = `
-                        <div class="analog-action-row">
-                            <input type="number" id="analogQty_${item.id}" class="analog-qty-input" value="${maxQty}" min="1" max="${maxQty}" inputmode="numeric">
-                            <button type="button" class="btn-analog-claim" onclick="claimFromAnalog(${item.id}, ${maxQty})">Забрать</button>
-                        </div>
-                    `;
-                }
+            if (!showBad) {
+                analogsData = analogsData.filter(item => normalizeQualityStatus(item.quality_status) === "");
             }
 
-            return `
-                <div class="${cardCls}">
-                    <div class="analog-top">
-                        <div>
-                            <span class="analog-addr" style="cursor: pointer;" onclick="jumpToSearch('${escapeHtml(item.address)}')">${escapeHtml(item.address)}</span>
-                            ${badges}
-                        </div>
-                        <span class="analog-qty">${item.quantity !== null ? item.quantity + " шт." : "—"}</span>
-                    </div>
-                    <div class="analog-details">
-                        Дата пр-ва: <strong>${formatDate(item.prod_date)}</strong> • Назначение: <strong>${escapeHtml(item.purpose || "—")}</strong>
-                    </div>
-                    ${actionRowHtml}
-                </div>
-            `;
-        }).join("");
-
-        analogsSection.style.display = "block";
-    } catch (e) {
-        console.warn("Ошибка загрузки аналогов:", e);
+            if (analogsData.length > 0) {
+                const sortedAnalogs = sortProductsWithQuality(analogsData);
+                const cellAddresses = [...new Set(sortedAnalogs.map(item => item.address))];
+                renderAnalogsListWithMixCheck(sortedAnalogs, cellAddresses);
+            } else {
+                analogsSection.style.display = "none";
+            }
+        }
+    } catch (error) {
+        showError(`Ошибка: ${error.message}`);
+        playErrorBeep();
     }
 }
 
-// === 8. МИНИМАЛЬНАЯ СКЛАДСКАЯ СТАТИСТИКА (ПО ЗАПРОСУ ПОЛЬЗОВАТЕЛЯ) ===
+// === ОТРИСОВКА КАРТОЧКИ ТОВАРА (ОРИГИНАЛЬНЫЙ ДИЗАЙН v1.9.0 + КНОПКИ БЫСТРОГО ПЕРЕХОДА) ===
+function renderItemCard(container, targetItem, forceOrange = false, extraOpts = {}) {
+    const { showJumpArt = false } = extraOpts;
+    const cleanSku = (targetItem.sku && targetItem.sku !== "0" && String(targetItem.sku).trim() !== "")
+        ? String(targetItem.sku).trim()
+        : "";
+
+    let skuHtml = cleanSku
+        ? `<span class="sku-badge">${escapeHtml(cleanSku)}</span>`
+        : '<span class="sku-none">без артикула</span>';
+
+    const artJumpHtml = (showJumpArt && cleanSku)
+        ? `<button type="button" class="jump-search-btn art-jump" onclick="jumpToSearch('#${escapeHtml(cleanSku)}')" title="Найти все места этого артикула">🔎 По арт.</button>`
+        : "";
+
+    const displayUnit = targetItem.unit ? targetItem.unit : "шт.";
+    const itemPurpose = (targetItem.purpose || "").trim();
+    const isMixColor = forceOrange || (itemPurpose === "СБХран" || itemPurpose === "СБХран+");
+
+    const qStatus = normalizeQualityStatus(targetItem.quality_status);
+    let cardClass = isMixColor ? "result-card multi-item" : "result-card";
+    let qualityBadgeHtml = "";
+
+    if (qStatus === "Брак") {
+        cardClass = "result-card defect-card";
+        qualityBadgeHtml = `<div><span class="quality-badge defect">🛑 СТАТУС: БРАК</span></div>`;
+    } else if (qStatus === "Карантин") {
+        cardClass = "result-card quarantine-card";
+        qualityBadgeHtml = `<div><span class="quality-badge quarantine">⚠️ СТАТУС: КАРАНТИН</span></div>`;
+    }
+
+    let actionBlockHtml = "";
+    const itemQty = targetItem.quantity !== null ? targetItem.quantity : 0;
+
+    if (targetItem.status === "locked") {
+        actionBlockHtml = `
+            <div style="margin-top: 12px; padding: 10px; background: #ffe5e5; border-radius: 6px; border: 1px solid #ff3b30; color: #ff3b30; font-size: 13px; font-weight: bold; text-align: center;">
+                🛑 ПАЛЕТА БЛОКИРОВАНА: Уже взята в работу!
+            </div>`;
+    } else if (itemQty > 0) {
+        const maxAttr = itemQty > 0 ? `max="${itemQty}"` : "";
+        const valAttr = itemQty > 0 ? `value="${itemQty}"` : 'value="1"';
+
+        if (window.AppState.currentPickerName) {
+            const isResting = (window.AppState.pickerStatus === "отдыхаю");
+            const btnDisabledAttr = isResting ? "disabled" : "";
+            const btnBgColor = isResting ? "#aeaeae" : (qStatus === "Брак" ? "#dc2626" : (qStatus === "Карантин" ? "#d97706" : "#5856d6"));
+            const btnCursor = isResting ? "not-allowed" : "pointer";
+            const subText = isResting ? '<div style="color:#ff3b30; font-size:11px; font-weight:bold; margin-top:4px;">Заблокировано: ты не на смене (Отдыхаешь)</div>' : "";
+
+            actionBlockHtml = `
+                <div style="margin-top: 15px; padding-top: 12px; border-top: 1px dashed #c7c7cc; display: flex; flex-direction: column; gap: 8px;">
+                    <div style="font-size: 12px; font-weight: bold; color: #5856d6; text-transform: uppercase;">Списание позиции:</div>
+                    <div style="display: flex; gap: 8px; align-items: center;">
+                        <input type="number" id="claimQty_${targetItem.id}" ${valAttr} min="1" ${maxAttr}
+                               style="width: 80px; margin-bottom: 0; padding: 8px; font-size: 15px; letter-spacing: 0; text-align: center;" ${isResting ? "disabled" : ""}>
+                        <span style="font-size: 14px; color: #505050; font-weight: 500;">${escapeHtml(displayUnit)}</span>
+                        <button onclick="executeClaimAction(this, ${targetItem.id}, '${escapeHtml(cleanSku)}', '${escapeHtml(targetItem.title)}', '${escapeHtml(targetItem.address)}', '${escapeHtml(targetItem.purpose || "")}', '${escapeHtml(displayUnit)}', '${escapeHtml(targetItem.batch || "")}', '${targetItem.production_date || ""}', '${escapeHtml(qStatus)}', ${targetItem.number_row ?? "null"})"
+                                style="flex: 1; padding: 10px; background-color: ${btnBgColor}; color: white; border: none; border-radius: 6px; font-weight: bold; cursor: ${btnCursor}; font-size: 14px;" ${btnDisabledAttr}>
+                            Взять в работу
+                        </button>
+                    </div>
+                    ${subText}
+                </div>`;
+        } else {
+            actionBlockHtml = `
+                <div style="margin-top: 12px; font-size: 12px; color: #8e8e93; text-align: center; font-style: italic;">
+                    Авторизуйтесь, чтобы активировать списание товара.
+                </div>`;
+        }
+    }
+
+    container.innerHTML += `
+        <div class="${cardClass}">
+            ${qualityBadgeHtml}
+            <div class="result-item">
+                <strong>Артикул:</strong>
+                <div class="value-with-jump">
+                    <div>${skuHtml}</div>
+                    ${artJumpHtml}
+                </div>
+            </div>
+            <div class="result-item"><strong>Наименование продукции:</strong> <span style="font-weight: 500;">${escapeHtml(targetItem.title)}</span></div>
+            <div class="result-item"><strong>Назначение:</strong> <span>${escapeHtml(targetItem.purpose || "—")}</span></div>
+            <div class="result-item"><strong>Количество здесь:</strong> <span>${itemQty > 0 ? itemQty + " " + escapeHtml(displayUnit) : "—"}</span></div>
+            <div class="result-item"><strong>Партия:</strong> <span>${escapeHtml(targetItem.batch || "—")}</span></div>
+            <div class="result-item"><strong>Дата производства:</strong> <span>${escapeHtml(targetItem.production_date || "—")}</span></div>
+            ${actionBlockHtml}
+        </div>`;
+}
+
+function quickViewCell(address, targetIds = null) {
+    const input = document.getElementById("addressInput");
+    if (input) input.value = address;
+    syncHashBtnState();
+    window.nextSearchTargetIds = targetIds;
+    searchAddress();
+}
+
+// === 2. ГИБРИДНЫЙ ПОИСК ПО МАСКЕ (С КНОПКАМИ ПЕРЕХОДА В ЯЧЕЙКУ И ПО АРТИКУЛУ) ===
+async function executeHybridSearch(dbSearchMask, originalInput) {
+    const addressHeader = document.getElementById("addressHeader");
+    const productsContainer = document.getElementById("productsContainer");
+    const showBad = isQualityFilterEnabled();
+
+    try {
+        const response = await supabaseFetch(`${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?address=like.${encodeURIComponent(dbSearchMask)}`, {
+            headers: getSupabaseHeaders(),
+            isUserAction: true
+        });
+        if (!response.ok) throw new Error(`Ошибка сервера: ${response.status}`);
+        let data = await response.json();
+
+        const allValidItems = data.filter(item => item.title && item.title.trim() !== "" && item.title.trim().toUpperCase() !== "EMPTY");
+        if (allValidItems.length === 0) {
+            showError(`В зоне/на стеллаже по запросу "${originalInput}" товаров не найдено.`);
+            playErrorBeep();
+            return;
+        }
+
+        const validItems = showBad
+            ? allValidItems
+            : allValidItems.filter(item => normalizeQualityStatus(item.quality_status) === "");
+
+        if (validItems.length === 0 && !showBad) {
+            showWarningHint(`По запросу "${originalInput}" нет доступного товара (найдены только позиции Карантин или Брак — включите фильтр во вкладке «⚙️ Настройки»).`);
+            return;
+        }
+
+        document.getElementById("targetAddressTitle").innerText = originalInput.toUpperCase();
+        addressHeader.style.display = "block";
+
+        const isCellStyle = originalInput.includes("-");
+
+        if (isCellStyle) {
+            const cellsMap = {};
+            validItems.forEach(item => {
+                if (!cellsMap[item.address]) cellsMap[item.address] = [];
+                cellsMap[item.address].push(item);
+            });
+
+            const sortedAddresses = Object.keys(cellsMap).sort((a, b) => a.localeCompare(b));
+            let normalCards = [], quarantineCards = [], defectCards = [];
+
+            sortedAddresses.forEach(addr => {
+                const itemsInCell = cellsMap[addr];
+                const hasMixMarkers = itemsInCell.some(i => (i.purpose || "").trim() === "СБХран" || (i.purpose || "").trim() === "СБХран+");
+                const isMix = itemsInCell.length > 1 || hasMixMarkers;
+                const hasDefect = itemsInCell.some(i => normalizeQualityStatus(i.quality_status) === "Брак");
+                const hasQuarantine = itemsInCell.some(i => normalizeQualityStatus(i.quality_status) === "Карантин");
+
+                let qBadge = "";
+                if (hasDefect) qBadge += '<span class="quality-badge defect">🛑 БРАК</span> ';
+                if (hasQuarantine) qBadge += '<span class="quality-badge quarantine">⚠️ КАРАНТИН</span> ';
+
+                let htmlCard = "";
+                if (isMix) {
+                    htmlCard = `
+                        <div class="result-card multi-item" style="border-left-color: #ff9500; background-color: #fff9f0;">
+                            ${qBadge ? "<div>" + qBadge + "</div>" : ""}
+                            <div class="result-item" style="font-size: 16px; color: #ff9500;"><strong>📍 Адрес хранения:</strong> <span style="font-weight: bold;">${escapeHtml(addr)}</span></div>
+                            <div class="result-item" style="font-weight: bold; color: #d97706; margin-top: 5px;">⚠️ СБОРНЫЙ МИКС-ПАЛЕТ (СБХран)</div>
+                            <button onclick="quickViewCell('${escapeHtml(addr)}')" style="margin-top:8px; width:100%; padding:8px; background:#ff9500; color:white; border:none; border-radius:6px; font-weight:bold; cursor:pointer; font-size:13px;">🔎 Открыть состав ячейки</button>
+                        </div>`;
+                } else {
+                    const item = itemsInCell[0];
+                    const isLocked = item.status === "locked";
+                    const cleanSku = (item.sku && item.sku !== "0" && String(item.sku).trim() !== "") ? String(item.sku).trim() : "";
+                    let skuHtml = cleanSku
+                        ? `<span class="sku-badge">${escapeHtml(cleanSku)}</span>`
+                        : '<span class="sku-none">без артикула</span>';
+
+                    const addrJumpBtn = `<button type="button" class="jump-search-btn addr-jump" onclick="jumpToSearch('${escapeHtml(item.address)}')" title="Перейти в ячейку">🔎 В ячейку</button>`;
+                    const artJumpBtn = cleanSku
+                        ? `<button type="button" class="jump-search-btn art-jump" onclick="jumpToSearch('#${escapeHtml(cleanSku)}')" title="Найти все места этого артикула">🔎 По арт.</button>`
+                        : "";
+
+                    const displayUnit = item.unit ? item.unit : "шт.";
+
+                    let cardStyle = "border-left-color: #34c759;";
+                    if (isLocked) {
+                        cardStyle = "border-left-color: #ef4444; background-color: #fff5f5;";
+                    } else if (hasDefect) {
+                        cardStyle = "border-left-color: #ef4444; background-color: #fef2f2;";
+                    } else if (hasQuarantine) {
+                        cardStyle = "border-left-color: #eab308; background-color: #fefce8;";
+                    }
+
+                    const lockedBadgeHtml = isLocked
+                        ? '<div><span class="quality-badge defect">⛔ БЛОКИРОВАН (В работе)</span></div>'
+                        : "";
+
+                    htmlCard = `
+                        <div class="result-card" style="${cardStyle}">
+                            ${lockedBadgeHtml}
+                            ${qBadge ? "<div>" + qBadge + "</div>" : ""}
+                            <div class="result-item" style="font-size: 16px; color: #34c759;">
+                                <strong>📍 Адрес хранения:</strong>
+                                <div class="value-with-jump">
+                                    <span style="font-weight: bold;">${escapeHtml(item.address)}</span>
+                                    ${addrJumpBtn}
+                                </div>
+                            </div>
+                            <div class="result-item">
+                                <strong>Артикул:</strong>
+                                <div class="value-with-jump">
+                                    <div>${skuHtml}</div>
+                                    ${artJumpBtn}
+                                </div>
+                            </div>
+                            <div class="result-item"><strong>Наименование:</strong> <span style="font-weight: 500;">${escapeHtml(item.title)}</span></div>
+                            <div class="result-item"><strong>Количество:</strong> <span style="${isLocked ? "color: #dc2626; font-weight: bold;" : ""}">${item.quantity !== null ? item.quantity : 0} ${escapeHtml(displayUnit)}</span></div>
+                            <div class="result-item"><strong>Назначение:</strong> <span>${escapeHtml(item.purpose || "—")}</span></div>
+                            <div class="result-item"><strong>Дата производства:</strong> <span>${escapeHtml(item.production_date || "—")}</span></div>
+                        </div>`;
+                }
+
+                if (hasDefect) defectCards.push(htmlCard);
+                else if (hasQuarantine) quarantineCards.push(htmlCard);
+                else normalCards.push(htmlCard);
+            });
+
+            productsContainer.innerHTML = normalCards.join("") + quarantineCards.join("") + defectCards.join("");
+        } else {
+            validItems.sort((a, b) => a.id - b.id);
+            let i = 0, groupCounter = 1;
+            let normalCards = [], quarantineCards = [], defectCards = [];
+
+            while (i < validItems.length) {
+                let currentItem = validItems[i];
+                let purpose = (currentItem.purpose || "").trim();
+
+                if (purpose === "СБХран") {
+                    let mixBlockItems = [currentItem];
+                    i++;
+                    while (i < validItems.length && (validItems[i].purpose || "").trim() === "СБХран+") {
+                        mixBlockItems.push(validItems[i]);
+                        i++;
+                    }
+
+                    const stringifiedIds = JSON.stringify(mixBlockItems.map(item => item.id));
+                    const hasDefect = mixBlockItems.some(b => normalizeQualityStatus(b.quality_status) === "Брак");
+                    const hasQuarantine = mixBlockItems.some(b => normalizeQualityStatus(b.quality_status) === "Карантин");
+
+                    let qTag = "";
+                    if (hasDefect) qTag += ' <span class="quality-badge defect" style="margin-bottom:0;">🛑 БРАК</span>';
+                    if (hasQuarantine) qTag += ' <span class="quality-badge quarantine" style="margin-bottom:0;">⚠️ КАРАНТИН</span>';
+
+                    const htmlBlock = `
+                        <div class="result-card multi-item" style="border-left-color: #ff9500; background-color: #fff9f0;">
+                            <div class="result-item" style="font-size: 16px; color: #ff9500;"><strong>📍 Зона:</strong> <span style="font-weight: bold;">${escapeHtml(currentItem.address)}</span></div>
+                            <div class="result-item" style="font-weight: bold; color: #d97706; margin-top: 5px;">⚠️ СБОРНЫЙ ПАЛЕТ №${groupCounter} (${mixBlockItems.length} поз.) ${qTag}</div>
+                            <div class="result-item" style="font-size: 12px; color: #7f8c8d;">Содержит артикулы: ${mixBlockItems.map(b => escapeHtml(b.sku || "без арт.")).join(", ")}</div>
+                            <button onclick='quickViewCell("${escapeHtml(currentItem.address)}", ${stringifiedIds})' style="margin-top:8px; width:100%; padding:8px; background:#ff9500; color:white; border:none; border-radius:6px; font-weight:bold; cursor:pointer; font-size:13px;">🔎 Раскрыть только этот палет</button>
+                        </div>`;
+
+                    if (hasDefect) defectCards.push(htmlBlock);
+                    else if (hasQuarantine) quarantineCards.push(htmlBlock);
+                    else normalCards.push(htmlBlock);
+
+                    groupCounter++;
+                } else {
+                    const cleanSku = (currentItem.sku && currentItem.sku !== "0" && String(currentItem.sku).trim() !== "") ? String(currentItem.sku).trim() : "";
+                    let skuHtml = cleanSku
+                        ? `<span class="sku-badge">${escapeHtml(cleanSku)}</span>`
+                        : '<span class="sku-none">без артикула</span>';
+                    const addrJumpBtn = `<button type="button" class="jump-search-btn addr-jump" onclick="jumpToSearch('${escapeHtml(currentItem.address)}')" title="Перейти в зону">🔎 В зону</button>`;
+                    const artJumpBtn = cleanSku
+                        ? `<button type="button" class="jump-search-btn art-jump" onclick="jumpToSearch('#${escapeHtml(cleanSku)}')" title="Найти все места этого артикула">🔎 По арт.</button>`
+                        : "";
+
+                    const displayUnit = currentItem.unit ? currentItem.unit : "шт.";
+                    const qStatus = normalizeQualityStatus(currentItem.quality_status);
+                    const isLocked = currentItem.status === "locked";
+
+                    let qBadge = "";
+                    let cardStyle = "border-left-color: #34c759;";
+                    if (isLocked) {
+                        qBadge = '<div><span class="quality-badge defect">⛔ БЛОКИРОВАН (В работе)</span></div>';
+                        cardStyle = "border-left-color: #ef4444; background-color: #fff5f5;";
+                    } else if (qStatus === "Брак") {
+                        qBadge = '<div><span class="quality-badge defect">🛑 СТАТУС: БРАК</span></div>';
+                        cardStyle = "border-left-color: #ef4444; background-color: #fef2f2;";
+                    } else if (qStatus === "Карантин") {
+                        qBadge = '<div><span class="quality-badge quarantine">⚠️ СТАТУС: КАРАНТИН</span></div>';
+                        cardStyle = "border-left-color: #eab308; background-color: #fefce8;";
+                    }
+
+                    const htmlBlock = `
+                        <div class="result-card" style="${cardStyle}">
+                            ${qBadge}
+                            <div class="result-item" style="font-size: 16px; color: #34c759;">
+                                <strong>📍 Адрес хранения:</strong>
+                                <div class="value-with-jump">
+                                    <span style="font-weight: bold;">${escapeHtml(currentItem.address)}</span>
+                                    ${addrJumpBtn}
+                                </div>
+                            </div>
+                            <div class="result-item">
+                                <strong>Артикул:</strong>
+                                <div class="value-with-jump">
+                                    <div>${skuHtml}</div>
+                                    ${artJumpBtn}
+                                </div>
+                            </div>
+                            <div class="result-item"><strong>Наименование:</strong> <span style="font-weight: 500;">${escapeHtml(currentItem.title)}</span></div>
+                            <div class="result-item"><strong>Количество:</strong> <span style="${isLocked ? "color: #dc2626; font-weight: bold;" : ""}">${currentItem.quantity !== null ? currentItem.quantity : 0} ${escapeHtml(displayUnit)}</span></div>
+                            <div class="result-item"><strong>Назначение:</strong> <span>${escapeHtml(currentItem.purpose || "—")}</span></div>
+                            <div class="result-item"><strong>Дата производства:</strong> <span>${escapeHtml(currentItem.production_date || "—")}</span></div>
+                        </div>`;
+
+                    if (qStatus === "Брак") defectCards.push(htmlBlock);
+                    else if (qStatus === "Карантин") quarantineCards.push(htmlBlock);
+                    else normalCards.push(htmlBlock);
+
+                    i++;
+                }
+            }
+            productsContainer.innerHTML = normalCards.join("") + quarantineCards.join("") + defectCards.join("");
+        }
+    } catch (error) {
+        showError(`Ошибка гибридного поиска: ${error.message}`);
+        playErrorBeep();
+    }
+}
+
+// === 3. ПОИСК ПО АРТИКУЛУ (#sku) ===
+async function executeSkuSearch(skuValue) {
+    const addressHeader = document.getElementById("addressHeader");
+    const productsContainer = document.getElementById("productsContainer");
+    const showBad = isQualityFilterEnabled();
+
+    try {
+        const response = await supabaseFetch(`${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?sku=eq.${encodeURIComponent(skuValue)}`, {
+            headers: getSupabaseHeaders(),
+            isUserAction: true
+        });
+        if (!response.ok) throw new Error(`Ошибка сервера: ${response.status}`);
+        const data = await response.json();
+
+        const allValidItems = data.filter(item => item.title && item.title.trim() !== "" && item.title.trim().toUpperCase() !== "EMPTY");
+        if (allValidItems.length === 0) {
+            showError(`Товар с артикулом "${skuValue}" не найден в базе остатков.`);
+            playErrorBeep();
+            return;
+        }
+
+        const validItems = showBad
+            ? allValidItems
+            : allValidItems.filter(item => normalizeQualityStatus(item.quality_status) === "");
+
+        if (validItems.length === 0 && !showBad) {
+            showWarningHint(`По артикулу "${skuValue}" нет доступного товара (весь остаток в статусе Карантин или Брак — включите фильтр во вкладке «⚙️ Настройки»).`);
+            return;
+        }
+
+        const productInfo = validItems[0];
+        document.getElementById("targetAddressTitle").innerText = `Арт: ${skuValue}`;
+        addressHeader.style.display = "block";
+
+        productsContainer.innerHTML = `
+            <div class="result-card" style="border-left-color: #5856d6; background-color: #f0effb;">
+                <div class="result-item"><strong style="color: #5856d6;">Найденный товар:</strong> <span style="font-weight: bold; font-size: 16px;">${escapeHtml(productInfo.title)}</span></div>
+            </div>`;
+
+        const sortedItems = sortProductsWithQuality(validItems);
+        const cellAddresses = [...new Set(sortedItems.map(item => item.address))];
+        await renderAnalogsListWithMixCheck(sortedItems, cellAddresses);
+    } catch (error) {
+        showError(`Ошибка поиска по артикулу: ${error.message}`);
+        playErrorBeep();
+    }
+}
+
+// === ОТРИСОВКА СПИСКА АНАЛОГОВ (С ВЫРОВНЕННЫМИ ПОЛЕМ И КНОПКОЙ «ЗАБРАТЬ») ===
+async function renderAnalogsListWithMixCheck(arrayData, cellAddresses) {
+    const analogsSection = document.getElementById("analogsSection");
+    const analogsList = document.getElementById("analogsList");
+    analogsList.innerHTML = "";
+
+    const isSkuSearch = document.getElementById("targetAddressTitle").innerText.includes("Арт:");
+    analogsSection.querySelector(".analogs-title").innerText = isSkuSearch
+        ? "Адреса размещения товара на складе (Приоритет FEFO):"
+        : "Также этот товар лежит в ячейках:";
+
+    arrayData.forEach(item => {
+        const unitStr = item.unit ? item.unit : "шт.";
+        const cleanSku = (item.sku && item.sku !== "0" && String(item.sku).trim() !== "") ? String(item.sku).trim() : "";
+        let skuBadgeHtml = cleanSku
+            ? `<span class="sku-badge" style="font-size:11px; padding:1px 4px;">Арт: ${escapeHtml(cleanSku)}</span>`
+            : '<span class="sku-none" style="font-size:11px;">без арт.</span>';
+
+        const itemPurpose = (item.purpose || "").trim();
+        const isMix = itemPurpose === "СБХран" || itemPurpose === "СБХран+";
+        const qStatus = normalizeQualityStatus(item.quality_status);
+
+        let rowStyle = isMix
+            ? "border-left: 4px solid #ff9500; background: #fff9f0;"
+            : "border-left: 4px solid #5856d6;";
+
+        let qualityTagHtml = "";
+        if (qStatus === "Брак") {
+            rowStyle = "border-left: 4px solid #ef4444; background: #fef2f2; border: 1px solid #fca5a5; border-left-width: 4px;";
+            qualityTagHtml = ' <span class="quality-badge defect" style="font-size:10px; padding:1px 5px; margin-bottom:0;">🛑 БРАК</span>';
+        } else if (qStatus === "Карантин") {
+            rowStyle = "border-left: 4px solid #eab308; background: #fefce8; border: 1px solid #fde047; border-left-width: 4px;";
+            qualityTagHtml = ' <span class="quality-badge quarantine" style="font-size:10px; padding:1px 5px; margin-bottom:0;">⚠️ КАРАНТИН</span>';
+        }
+
+        let claimBlockHtml = "";
+        const itemQty = item.quantity !== null ? item.quantity : 0;
+
+        if (isMix) {
+            claimBlockHtml = `
+                <div style="margin-top: 6px; border-top: 1px dashed #ff9500; padding-top: 6px;">
+                    <button onclick="quickViewCell('${escapeHtml(item.address)}')"
+                            style="width: 100%; padding: 6px 10px; background: #ff9500; color: white; border: none; border-radius: 4px; font-weight: bold; cursor: pointer; font-size: 12px;">
+                        🔎 Открыть сборную ячейку и раскрыть состав
+                    </button>
+                </div>`;
+        } else if (item.status === "locked") {
+            claimBlockHtml = `<div style="color:#ff3b30; font-size:11px; font-weight:bold; margin-top:5px;">🛑 БЛОКИРОВАН (В работе)</div>`;
+        } else if (itemQty > 0 && window.AppState.currentPickerName) {
+            const isResting = (window.AppState.pickerStatus === "отдыхаю");
+            const btnDisabledAttr = isResting ? "disabled" : "";
+            const btnBgColor = isResting ? "#aeaeae" : (qStatus === "Брак" ? "#dc2626" : (qStatus === "Карантин" ? "#d97706" : "#5856d6"));
+            const btnCursor = isResting ? "not-allowed" : "pointer";
+            const restWarning = isResting ? '<div style="color:#ff3b30; font-size:10px; font-weight:bold; margin-top:3px;">Кнопка заблокирована (Отдых)</div>' : "";
+
+            claimBlockHtml = `
+                <div style="margin-top: 8px; display: flex; flex-direction: column; border-top: 1px dashed #d1d1d6; padding-top: 6px;">
+                    <div class="analog-action-row">
+                        <input type="number" id="claimQty_analog_${item.id}" class="analog-qty-input" value="${itemQty}" min="1" max="${itemQty}" ${isResting ? "disabled" : ""}>
+                        <button onclick="executeClaimAction(this, ${item.id}, '${escapeHtml(cleanSku)}', '${escapeHtml(item.title)}', '${escapeHtml(item.address)}', '${escapeHtml(item.purpose || "")}', '${escapeHtml(unitStr)}', '${escapeHtml(item.batch || "")}', '${item.production_date || ""}', '${escapeHtml(qStatus)}', ${item.number_row ?? "null"})"
+                                class="btn-analog-claim" style="background: ${btnBgColor}; cursor: ${btnCursor};" ${btnDisabledAttr}>
+                            Забрать
+                        </button>
+                    </div>
+                    ${restWarning}
+                </div>`;
+        }
+
+        analogsList.innerHTML += `
+            <div class="analog-row" style="${rowStyle}">
+                <div style="display: flex; justify-content: space-between; font-weight: bold; align-items: center;">
+                    <div style="cursor: pointer;" onclick="jumpToSearch('${escapeHtml(item.address)}')">📍 Ячейка: <span style="color:#007aff;">${escapeHtml(item.address)}</span> ${isMix ? '<span style="color:#ff9500; font-size:11px;">[В СБОРНОЙ]</span>' : ""}${qualityTagHtml}</div>
+                    <div class="analog-qty" style="color: ${itemQty > 0 ? "#248a3d" : "#8e8e93"}">${itemQty} ${escapeHtml(unitStr)}</div>
+                </div>
+                <div class="analog-meta">
+                    Назначение: <span style="color:#1c1c1e; font-weight:500;">${escapeHtml(item.purpose || "—")}</span><br>
+                    Партия: ${escapeHtml(item.batch || "—")} | Дата: ${escapeHtml(item.production_date || "—")} | ${skuBadgeHtml}
+                </div>
+                ${claimBlockHtml}
+            </div>`;
+    });
+    analogsSection.style.display = "block";
+}
+
+function showError(text) {
+    const errorBlock = document.getElementById("errorBlock");
+    if (errorBlock) {
+        errorBlock.innerText = text;
+        errorBlock.style.display = "block";
+    }
+}
+
+function showWarningHint(text) {
+    const hintBlock = document.getElementById("warningHintBlock");
+    if (hintBlock) {
+        hintBlock.innerText = text;
+        hintBlock.style.display = "block";
+    }
+}
+
+// === МИНИМАЛЬНАЯ СКЛАДСКАЯ СТАТИСТИКА (С ПОЛНОЙ ВЫБОРКОЙ ВСЕХ СТРОК ЧЕРЕЗ Range: 0-9999) ===
 async function loadWarehouseStats() {
     const container = document.getElementById("warehouseStatsContent");
     const btn = document.getElementById("btnRefreshStats");
@@ -605,14 +885,14 @@ async function loadWarehouseStats() {
 
     if (btn) {
         btn.disabled = true;
-        btn.textContent = "⏳ Считаем...";
+        btn.innerText = "⏳ Считаем...";
     }
-    container.innerHTML = `<div style="font-size: 13px; color: #8e8e93; padding: 6px 0;">Загрузка данных из базы...</div>`;
+    container.innerHTML = `<div style="font-size: 12px; color: #8e8e93;">Загрузка всей базы остатков...</div>`;
 
     try {
-        const url = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?select=address,title,quantity,purpose,status`;
+        const url = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?select=id,address,title,quantity,purpose,status&order=id.asc`;
         const res = await supabaseFetch(url, {
-            headers: getSupabaseHeaders(),
+            headers: { ...getSupabaseHeaders(), "Range": "0-9999" },
             isUserAction: true
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -636,7 +916,6 @@ async function loadWarehouseStats() {
             return true;
         }
 
-        // Разделяем на стеллажную зону (с дефисом / длиннее 3 символов) и внестеллажные зоны (<= 3 символов)
         const rackAllCells = new Set();
         const rackOccupiedRowsByAddr = {};
         const floorZonesRows = {};
@@ -663,7 +942,6 @@ async function loadWarehouseStats() {
             }
         });
 
-        // Расчёт стеллажей
         const totalRackCells = rackAllCells.size;
         const occupiedRackAddrs = Object.keys(rackOccupiedRowsByAddr);
         const occupiedRackCount = occupiedRackAddrs.length;
@@ -682,7 +960,6 @@ async function loadWarehouseStats() {
             }
         });
 
-        // Расчёт внестеллажных зон (без КБ)
         const zoneNames = Object.keys(floorZonesRows).sort();
         let zonesHtml = "";
 
@@ -708,8 +985,8 @@ async function loadWarehouseStats() {
                 const totalZonePallets = mixPallets + monoPallets;
                 return `
                     <div class="stats-zone-row">
-                        <div><strong>Зона ${escapeHtml(z)}</strong> <span style="color: #8e8e93; font-size: 12px;">(всего: ${totalZonePallets})</span></div>
-                        <div style="font-size: 12px;">Моно: <strong>${monoPallets}</strong> • Сборных: <strong>${mixPallets}</strong></div>
+                        <div><strong>Зона ${escapeHtml(z)}</strong> <span style="color: #8e8e93;">(всего: ${totalZonePallets})</span></div>
+                        <div>Моно: <strong>${monoPallets}</strong> • Сборн.: <strong>${mixPallets}</strong></div>
                     </div>
                 `;
             }).join("");
@@ -729,16 +1006,16 @@ async function loadWarehouseStats() {
                 </div>
             </div>
             <div class="stats-zones-list">
-                <div style="font-size: 11px; color: #8e8e93; text-transform: uppercase; font-weight: 700; margin-bottom: 4px;">Внестеллажные зоны (без КБ)</div>
+                <div style="font-size: 10px; color: #8e8e93; text-transform: uppercase; font-weight: 700; margin-bottom: 4px;">Внестеллажные зоны (без КБ)</div>
                 ${zonesHtml}
             </div>
         `;
     } catch (err) {
-        container.innerHTML = `<div style="color: #ff3b30; font-size: 13px;">❌ Ошибка расчёта: ${escapeHtml(err.message)}</div>`;
+        container.innerHTML = `<div style="color: #ff3b30; font-size: 12px;">❌ Ошибка расчёта: ${escapeHtml(err.message)}</div>`;
     } finally {
         if (btn) {
             btn.disabled = false;
-            btn.textContent = "🔄 Обновить";
+            btn.innerText = "🔄 Обновить";
         }
     }
 }
