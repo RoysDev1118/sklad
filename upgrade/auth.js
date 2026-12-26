@@ -1,3 +1,10 @@
+function isDesktopClient() {
+    const ua = navigator.userAgent || "";
+    const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+    const isIpadOS = (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    return !isMobile && !isIpadOS;
+}
+
 // === АВТОРИЗАЦИЯ ПО ТОКЕНУ И ДЕМО-ССЫЛКЕ ===
 async function checkDeviceAuthorization() {
     const urlParams = new URLSearchParams(window.location.search);
@@ -105,7 +112,7 @@ function setViewingMode() {
 
     const linkPcBtn = document.getElementById("linkPcBtn");
     if (linkPcBtn) {
-        const isDesktop = window.innerWidth > 768;
+        const isDesktop = isDesktopClient();
         linkPcBtn.style.display = isDesktop ? "block" : "none";
     }
 
@@ -136,7 +143,7 @@ function updateAuthUiVisuals() {
     if (workspace) workspace.style.display = "block";
     if (linkPcBtn) linkPcBtn.style.display = "none";
 
-    const isDesktop = window.innerWidth > 768;
+    const isDesktop = isDesktopClient();
 
     if (window.AppState.isDemoMode) {
         statusText.innerHTML = `🎭 <strong>Демо-режим</strong> (Только просмотр)`;
@@ -213,7 +220,7 @@ function updateAuthUiVisuals() {
 
 // === ОБРАБОТЧИК ПЕРЕКЛЮЧАЕМОЙ КНОПКИ В УГЛУ (🕒 / 🚪) ===
 function handleCornerActionClick() {
-    const isDesktop = window.innerWidth > 768;
+    const isDesktop = isDesktopClient();
     if (!window.AppState.isDemoMode && window.AppState.pickerStatus === "работаю" && !isDesktop) {
         confirmManualShiftClose();
     } else {
@@ -230,7 +237,7 @@ function executeManualLogout() {
         return;
     }
 
-    const isDesktop = window.innerWidth > 768;
+    const isDesktop = isDesktopClient();
     const confirmMsg = isDesktop
         ? `Вы действительно хотите отвязать этот КОМПЬЮТЕР от вашей учетной записи? \n(Ваша рабочая смена на телефоне останется ОТКРЫТОЙ)`
         : "Вы действительно хотите отвязать это устройство от текущего сотрудника?";
@@ -334,7 +341,7 @@ function stopDesktopLinking() {
     const linkPcBtn = document.getElementById("linkPcBtn");
     if (qrContainer) qrContainer.style.display = "none";
     if (linkPcBtn && !window.AppState.currentPickerName) {
-        const isDesktop = window.innerWidth > 768;
+        const isDesktop = isDesktopClient();
         linkPcBtn.style.display = isDesktop ? "block" : "none";
     }
 }
