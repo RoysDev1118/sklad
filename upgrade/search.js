@@ -890,14 +890,25 @@ async function loadWarehouseStats() {
     container.innerHTML = `<div style="font-size: 12px; color: #8e8e93;">Загрузка всей базы остатков...</div>`;
 
     try {
-        const url = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?select=id,address,title,quantity,purpose,status&order=id.asc`;
-        const res = await supabaseFetch(url, {
-            headers: { ...getSupabaseHeaders(), "Range": "0-9999" },
-            isUserAction: true
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        let rows = [];
+        let offset = 0;
+        const pageSize = 1000;
 
-        const rows = await res.json();
+        while (true) {
+            const url = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/test_products?select=id,address,title,quantity,purpose,status&order=id.asc`;
+            const res = await supabaseFetch(url, {
+                headers: { ...getSupabaseHeaders(), "Range": `${offset}-${offset + pageSize - 1}` },
+                isUserAction: true
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+            const chunk = await res.json();
+            if (!Array.isArray(chunk) || chunk.length === 0) break;
+            rows = rows.concat(chunk);
+            if (chunk.length < pageSize) break;
+            offset += pageSize;
+        }
+
         updateDetectedSpecialZonesFromRows(rows);
 
         const validPurposes = new Set(["Комплектация", "Хранение", "СБХран", "СБХран+"]);
