@@ -1,196 +1,106 @@
 * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
 body { background-color: #f4f7f6; margin: 0; padding: 15px; display: flex; flex-direction: column; align-items: center; }
-.container { width: 100%; max-width: 500px; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.05); }
-h2 { margin-top: 0; color: #1c1c1e; font-size: 20px; text-align: center; margin-bottom: 12px; }
+.container { width: 100%; max-width: 450px; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.05); position: relative; }
+h2 { margin-top: 0; color: #1c1c1e; font-size: 20px; text-align: center; margin-bottom: 5px; }
 
-/* Верхний статус авторизации */
-.auth-status-bar { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background-color: #f2f2f7; padding: 10px 36px 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 13px; color: #3a3a3c; text-align: center; line-height: 1.4; position: relative; }
-.auth-status-bar.authorized { background-color: #e6f4ea; color: #1e7e34; border: 1px solid #ceead6; }
-.auth-status-bar.working { background-color: #e8f5e9; color: #1b5e20; border: 1px solid #a5d6a7; }
-.auth-status-bar.resting { background-color: #fff3e0; color: #e65100; border: 1px solid #ffcc80; }
-.auth-status-bar.demo { background-color: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; }
-.auth-status-bar.offline-warn { background-color: #fffbeb; color: #92400e; border: 1px solid #fcd34d; }
-
-/* Кнопка действия в правом верхнем углу плашки (Выход из учетки / Ручное закрытие смены) */
-.corner-action-btn { position: absolute; top: 6px; right: 6px; color: white; border: none; border-radius: 6px; width: 26px; height: 26px; font-size: 13px; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; box-shadow: 0 1px 3px rgba(0,0,0,0.2); }
-.corner-action-btn.logout-mode { background-color: #ff3b30; }
-.corner-action-btn.logout-mode:active { background-color: #d32f2f; }
-.corner-action-btn.manual-close-mode { background-color: #ff9500; }
-.corner-action-btn.manual-close-mode:active { background-color: #e68600; }
-
-.retry-conn-btn { background-color: #f59e0b; color: white; border: none; border-radius: 6px; padding: 5px 12px; font-size: 12px; font-weight: bold; cursor: pointer; margin-top: 4px; }
-.retry-conn-btn:active { background-color: #d97706; }
-
-/* Строка метаданных (время выгрузки + значок канала связи) */
-.meta-sync-bar { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; color: #8e8e93; margin-bottom: 12px; margin-top: -6px; padding: 0 4px; }
+/* Плашка актуальности данных + компактный значок канала в конце */
+.meta-sync-bar { text-align: center; font-size: 12px; color: #8e8e93; margin-bottom: 12px; font-weight: 500; display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; }
+.meta-sync-bar strong { color: #1c1c1e; }
 .meta-sync-bar.stale { color: #ff3b30; font-weight: bold; }
-.conn-icon-badge { display: inline-flex; align-items: center; justify-content: center; font-size: 13px; line-height: 1; padding: 2px 5px; border-radius: 6px; background: #f2f2f7; flex-shrink: 0; }
+.conn-icon-badge { display: inline-flex; align-items: center; justify-content: center; font-size: 13px; line-height: 1; padding: 2px 5px; border-radius: 6px; background: #f2f2f7; }
 .conn-icon-badge.pulse { animation: connPulse 0.9s infinite ease-in-out; background: #fef3c7; }
 @keyframes connPulse {
     0%, 100% { opacity: 1; transform: scale(1); }
     50% { opacity: 0.4; transform: scale(0.92); }
 }
 
-/* Вкладки навигации */
-.nav-tabs { display: flex; gap: 8px; margin-bottom: 15px; border-bottom: 1px solid #e5e5ea; padding-bottom: 10px; }
-.nav-tab { flex: 1; padding: 10px 4px; text-align: center; background-color: #f2f2f7; border: none; border-radius: 8px; font-size: 13px; font-weight: 600; color: #8e8e93; cursor: pointer; position: relative; transition: 0.2s; }
-.nav-tab.active { background-color: #007aff; color: white; }
-.badge { position: absolute; top: -5px; right: -5px; background-color: #ff3b30; color: white; font-size: 11px; font-weight: bold; padding: 2px 6px; border-radius: 10px; display: none; box-shadow: 0 2px 4px rgba(0,0,0,0.2); }
+/* Компактная плашка статуса авторизации (в один ряд как в 1.9.0) */
+.auth-status-bar { background: #e5e5ea; padding: 10px 34px 10px 12px; border-radius: 8px; margin-bottom: 15px; text-align: center; font-size: 14px; font-weight: 600; color: #636366; display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; position: relative; min-height: 40px; }
+.corner-action-btn { position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; padding: 0; color: white; border: none; border-radius: 5px; font-size: 13px; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 10; }
+.corner-action-btn.logout-mode { background-color: #ff3b30; }
+.corner-action-btn.logout-mode:active { background-color: #d32f2f; }
+.corner-action-btn.manual-close-mode { background-color: #ff9500; }
+.corner-action-btn.manual-close-mode:active { background-color: #e68600; }
 
-/* Окно блокировки для неавторизованных пользователей */
-.lock-screen-box { text-align: center; padding: 25px 15px; background-color: #f8f9fa; border: 1px solid #e5e5ea; border-radius: 12px; margin-top: 5px; }
-.lock-icon { font-size: 46px; margin-bottom: 10px; }
-.lock-title { font-size: 18px; font-weight: bold; color: #1c1c1e; margin-bottom: 8px; }
-.lock-desc { font-size: 14px; color: #666; line-height: 1.4; margin-bottom: 20px; }
+.scan-btn { width: 100%; padding: 14px; background-color: #34c759; border: none; border-radius: 8px; color: white; font-size: 16px; font-weight: bold; cursor: pointer; margin-bottom: 15px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+#videoContainer { width: 100%; border-radius: 8px; overflow: hidden; margin-bottom: 15px; display: none; background: #000; position: relative; height: 280px; }
+#webcamVideo { width: 100%; height: 100%; object-fit: cover; }
 
-/* Блок сопряжения с ПК */
-.pc-link-box { margin-top: 20px; padding-top: 15px; border-top: 1px dashed #d1d1d6; }
-.pc-qr-wrapper { display: inline-block; padding: 12px; background: white; border: 1px solid #e5e5ea; border-radius: 12px; margin: 10px 0; box-shadow: 0 2px 6px rgba(0,0,0,0.05); }
-.pc-qr-wrapper img { display: block; width: 180px; height: 180px; }
-
-/* Кнопки камеры и ввода */
-.btn-scan { width: 100%; padding: 14px; background-color: #34c759; color: white; border: none; border-radius: 10px; font-size: 16px; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 10px; transition: background 0.2s; }
-.btn-scan.stop { background-color: #ff3b30; }
-.btn-scan.activate { background-color: #007aff; }
-.btn-scan.demo-btn { background-color: #5856d6; margin-top: 8px; }
-
-.input-group { display: flex; gap: 8px; margin-bottom: 15px; align-items: stretch; }
-.input-wrapper { position: relative; flex: 1; display: flex; align-items: center; }
-input[type="text"], select.custom-select { width: 100%; padding: 12px 32px 12px 12px; border: 1px solid #d1d1d6; border-radius: 10px; font-size: 16px; outline: none; background: white; }
-input[type="text"]:focus, select.custom-select:focus { border-color: #007aff; }
-.clear-btn { position: absolute; right: 8px; background: #e5e5ea; border: none; border-radius: 50%; width: 22px; height: 22px; font-size: 12px; color: #3a3a3c; cursor: pointer; display: none; align-items: center; justify-content: center; padding: 0; }
-
-.btn-quick-tool { padding: 0 11px; background-color: #f2f2f7; color: #1c1c1e; border: 1px solid #d1d1d6; border-radius: 10px; font-size: 16px; font-weight: bold; cursor: pointer; flex-shrink: 0; display: flex; align-items: center; justify-content: center; transition: 0.15s; }
-.btn-quick-tool:active { background-color: #e5e5ea; }
-.btn-quick-tool.drum-btn { background-color: #fef9c3; border-color: #eab308; color: #854d0e; }
-.btn-quick-tool.drum-btn:active { background-color: #fef08a; }
-
-.btn-search { padding: 0 14px; background-color: #007aff; color: white; border: none; border-radius: 10px; font-size: 15px; font-weight: bold; cursor: pointer; flex-shrink: 0; }
-.btn-search:active { background-color: #0056b3; }
-
-/* Контейнер камеры и кнопка подсветки */
-.video-container { position: relative; width: 100%; border-radius: 10px; overflow: hidden; display: none; margin-bottom: 15px; background: #000; }
-video { width: 100%; display: block; max-height: 280px; object-fit: cover; }
-.scan-overlay { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 200px; height: 200px; border: 2px solid #34c759; border-radius: 12px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45); pointer-events: none; }
-.torch-btn { position: absolute; bottom: 10px; right: 10px; z-index: 5; background: rgba(28, 28, 30, 0.78); color: #ffffff; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 8px; padding: 7px 11px; font-size: 12px; font-weight: bold; cursor: pointer; display: none; align-items: center; gap: 4px; backdrop-filter: blur(4px); }
+/* Кнопка подсветки (фонарика) поверх окна камеры */
+.torch-btn { position: absolute; bottom: 10px; right: 10px; z-index: 5; background: rgba(28, 28, 30, 0.78); color: #ffffff; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 8px; padding: 7px 11px; font-size: 12px; font-weight: bold; cursor: pointer; display: none; align-items: center; gap: 4px; }
 .torch-btn.is-on { background: #f59e0b; color: #1c1c1e; border-color: #fef08a; }
 
-/* Карточки результатов поиска (с защитой от вылезания длинных строк) */
-.result-card { background-color: #f8f9fa; border: 1px solid #e5e5ea; border-radius: 10px; padding: 15px; display: none; overflow-wrap: anywhere; word-break: break-word; }
-.result-item { margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid #e5e5ea; overflow-wrap: anywhere; word-break: break-word; }
-.result-item:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
-.result-item.mix-highlight { background-color: #fff3cd; border-left: 4px solid #ff9500; padding: 10px; border-radius: 8px; }
-.result-item.defect-highlight { background-color: #f2f2f7; border-left: 4px solid #8e8e93; padding: 10px; border-radius: 8px; opacity: 0.9; }
-.result-label { font-size: 12px; color: #8e8e93; text-transform: uppercase; letter-spacing: 0.5px; }
-.result-value { font-size: 16px; color: #1c1c1e; font-weight: 600; margin-top: 2px; line-height: 1.35; overflow-wrap: anywhere; word-break: break-word; }
+/* Оригинальный блок ввода из 1.9.0 с выравниванием по центру и мини-кнопкой очистки */
+input { width: 100%; padding: 14px; border: 1px solid #c7c7cc; border-radius: 8px; font-size: 18px; margin-bottom: 15px; outline: none; text-align: center; letter-spacing: 1px; }
+input:focus { border-color: #007aff; }
+.search-input-group { display: flex; align-items: stretch; width: 100%; border: 1px solid #c7c7cc; border-radius: 8px; background: #ffffff; overflow: hidden; margin-bottom: 15px; transition: border-color 0.2s, box-shadow 0.2s; }
+.search-input-group:focus-within { border-color: #007aff; box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.12); }
+.search-input-center { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+.search-input-center input { flex: 1; min-width: 0; border: none; border-radius: 0; margin-bottom: 0; padding: 14px 28px 14px 28px; background: transparent; text-align: center; font-size: 17px; }
+.search-input-center input::placeholder { font-size: 14px; letter-spacing: 0.3px; color: #8e8e93; }
+.clear-btn { position: absolute; right: 6px; background: #e5e5ea; border: none; border-radius: 50%; width: 20px; height: 20px; font-size: 11px; color: #3a3a3c; cursor: pointer; display: none; align-items: center; justify-content: center; padding: 0; }
+.input-side-btn { width: 48px; border: none; background: #f2f2f7; color: #1c1c1e; font-size: 18px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: background-color 0.15s; user-select: none; }
+.input-side-btn:active { background: #e5e5ea; }
+.input-side-btn.hash-btn { border-right: 1px solid #d1d1d6; color: #5856d6; }
+.input-side-btn.hash-btn.is-active { background: #5856d6; color: #ffffff; }
+.input-side-btn.drum-btn { border-left: 1px solid #d1d1d6; background: #fffbeb; color: #b45309; }
+.search-btn { width: 100%; padding: 14px; background-color: #007aff; border: none; border-radius: 8px; color: white; font-size: 16px; font-weight: bold; cursor: pointer; }
+.search-btn:active { background-color: #0056b3; }
+
+.address-header { margin-top: 20px; font-size: 18px; color: #1c1c1e; font-weight: bold; text-align: center; display: none; }
+.address-header span { color: #007aff; }
+
+/* Оригинальные карточки из 1.9.0 с защитой от вылезания длинных слов */
+.result-card { margin-top: 12px; padding: 15px; border-radius: 8px; background-color: #f8f9fa; border-left: 5px solid #007aff; overflow-wrap: anywhere; word-break: break-word; }
+.result-card.multi-item { border-left-color: #ff9500; background-color: #fff9f0; }
+.quality-mode-indicator { display: none; margin-top: 10px; padding: 6px 10px; background: #fff3cd; border: 1px solid #ffc107; color: #856404; border-radius: 6px; font-size: 12px; font-weight: 600; text-align: center; }
+.result-card.quarantine-card { border-left-color: #eab308; background-color: #fefce8; border: 1px solid #fde047; border-left-width: 5px; }
+.result-card.defect-card { border-left-color: #ef4444; background-color: #fef2f2; border: 1px solid #fca5a5; border-left-width: 5px; }
+.quality-badge { display: inline-block; padding: 3px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.5px; }
+.quality-badge.quarantine { background-color: #fef08a; color: #854d0e; border: 1px solid #eab308; }
+.quality-badge.defect { background-color: #fee2e2; color: #991b1b; border: 1px solid #ef4444; }
+.warning-hint { color: #854d0e; background: #fef9c3; border: 1px solid #fde047; padding: 12px; border-radius: 8px; margin-top: 15px; display: none; text-align: center; font-size: 13px; font-weight: 500; }
+.settings-card { background: #f8f9fa; border: 1px solid #e5e5ea; border-radius: 8px; padding: 14px; margin-bottom: 12px; }
+
+.result-item { margin-bottom: 10px; font-size: 15px; color: #2c3e50; overflow-wrap: anywhere; word-break: break-word; }
+.result-item:last-child { margin-bottom: 0; }
+.result-item strong { color: #7f8c8d; font-size: 11px; display: block; text-transform: uppercase; letter-spacing: 0.5px; }
 
 /* Строка со значением и кнопкой быстрого перехода в поиск */
 .value-with-jump { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
-.jump-search-btn { border: none; border-radius: 6px; padding: 4px 9px; font-size: 11px; font-weight: 700; cursor: pointer; flex-shrink: 0; display: inline-flex; align-items: center; gap: 3px; }
+.jump-search-btn { border: none; border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 700; cursor: pointer; flex-shrink: 0; display: inline-flex; align-items: center; gap: 3px; }
 .jump-search-btn.addr-jump { background-color: #e6f4ea; color: #1e7e34; border: 1px solid #b7e1cd; }
 .jump-search-btn.addr-jump:active { background-color: #ceead6; }
 .jump-search-btn.art-jump { background-color: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; }
 .jump-search-btn.art-jump:active { background-color: #e0e7ff; }
 
-.article-badge { display: inline-block; background: #e5e5ea; color: #1c1c1e; padding: 2px 8px; border-radius: 6px; font-family: monospace; font-size: 14px; font-weight: bold; }
-.mix-tag { display: inline-block; background-color: #ff9500; color: white; font-size: 11px; font-weight: bold; padding: 2px 6px; border-radius: 4px; vertical-align: middle; margin-left: 6px; }
-.defect-tag { display: inline-block; background-color: #636366; color: white; font-size: 11px; font-weight: bold; padding: 2px 6px; border-radius: 4px; vertical-align: middle; margin-left: 6px; }
-.locked-tag { display: inline-block; background-color: #ff3b30; color: white; font-size: 11px; font-weight: bold; padding: 2px 6px; border-radius: 4px; vertical-align: middle; margin-left: 6px; }
+.sku-badge { background-color: #e5e5ea; color: #3a3a3c; padding: 2px 6px; border-radius: 4px; font-size: 13px; font-weight: 600; }
+.sku-none { color: #8e8e93; font-style: italic; }
 
-.loader { text-align: center; color: #8e8e93; font-size: 14px; display: none; margin: 15px 0; }
-.error { color: #ff3b30; text-align: center; font-size: 14px; display: none; margin: 10px 0; font-weight: 500; }
+/* Альтернативные ячейки + выровненные поле ввода и кнопка «Забрать» */
+.analogs-section { margin-top: 20px; display: none; width: 100%; }
+.analogs-title { font-size: 14px; font-weight: bold; color: #3a3a3c; margin-bottom: 10px; text-transform: uppercase; letter-spacing: 0.5px; }
+.analog-row { background: #f1f3f5; padding: 10px; border-radius: 6px; margin-bottom: 8px; font-size: 14px; display: flex; flex-direction: column; gap: 2px; border-left: 3px solid #636366; overflow-wrap: anywhere; word-break: break-word; }
+.analog-qty { text-align: right; font-weight: bold; color: #248a3d; }
+.analog-meta { font-size: 12px; color: #636366; padding-top: 4px; margin-top: 4px; }
 
-/* Кнопки действий с палетой */
-.btn-claim { width: 100%; padding: 10px; background-color: #ff9500; color: white; border: none; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer; margin-top: 8px; }
-.btn-claim:active { background-color: #e68600; }
-.btn-claim:disabled { background-color: #d1d1d6; color: #8e8e93; cursor: not-allowed; }
-.btn-expand { width: 100%; padding: 10px; background-color: #5856d6; color: white; border: none; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer; margin-top: 8px; }
-.btn-expand:active { background-color: #434190; }
-
-/* Выровненные элементы выбора количества и кнопки «Забрать» в альтернативных ячейках */
-.analog-action-row { display: flex; align-items: stretch; gap: 8px; margin-top: 10px; }
-.analog-qty-input { width: 88px; height: 38px; padding: 0 8px; border: 1px solid #d1d1d6; border-radius: 8px; font-size: 16px; font-weight: 600; text-align: center; background: #ffffff; color: #1c1c1e; }
-.analog-qty-input:focus { border-color: #007aff; outline: none; }
-.btn-analog-claim { width: 118px; height: 38px; padding: 0 12px; background-color: #ff9500; color: white; border: none; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.btn-analog-claim:active { background-color: #e68600; }
-.btn-analog-claim:disabled { background-color: #d1d1d6; color: #8e8e93; cursor: not-allowed; }
-
-/* Стили списка аналогов и активных заявок */
-.analogs-section { margin-top: 15px; display: none; }
-.analogs-header { font-size: 14px; font-weight: bold; color: #1c1c1e; margin-bottom: 10px; padding-left: 4px; border-left: 3px solid #007aff; }
-.analog-card { background: white; border: 1px solid #e5e5ea; border-radius: 8px; padding: 12px; margin-bottom: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.02); overflow-wrap: anywhere; word-break: break-word; }
-.analog-card.mix-analog { background-color: #fff3cd; border-color: #ff9500; border-left: 4px solid #ff9500; }
-.analog-card.defect-analog { background-color: #f2f2f7; border-color: #d1d1d6; border-left: 4px solid #8e8e93; }
-.analog-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
-.analog-addr { font-size: 17px; font-weight: 800; color: #007aff; }
-.analog-qty { font-size: 15px; font-weight: bold; color: #34c759; background: #e6f4ea; padding: 3px 8px; border-radius: 6px; }
-.analog-details { font-size: 13px; color: #666; line-height: 1.4; }
-.analog-purpose { font-size: 12px; font-weight: bold; color: #b7791f; margin-top: 4px; }
-
-/* Активные отборы и задания карщика */
-.active-claims-box { margin-top: 15px; display: none; }
-.claim-item-card { background: #fff9f0; border: 1px solid #fbd38d; border-radius: 8px; padding: 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.btn-cancel-claim { background-color: #ff3b30; color: white; border: none; border-radius: 6px; padding: 8px 10px; font-size: 12px; font-weight: bold; cursor: pointer; flex-shrink: 0; }
-.btn-cancel-claim:active { background-color: #d32f2f; }
-
-.reach-tasks-box { margin-top: 15px; display: none; }
-.reach-task-card { background: #eef2ff; border: 2px solid #4f46e5; border-radius: 10px; padding: 14px; margin-bottom: 10px; box-shadow: 0 3px 8px rgba(79, 70, 229, 0.12); }
-.reach-task-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
-.reach-task-addr { font-size: 20px; font-weight: 900; color: #312e81; }
-.reach-task-badge { background: #4f46e5; color: white; font-size: 11px; font-weight: bold; padding: 3px 8px; border-radius: 6px; }
-.btn-reach-done { width: 100%; padding: 12px; background-color: #34c759; color: white; border: none; border-radius: 8px; font-size: 15px; font-weight: bold; cursor: pointer; margin-top: 10px; }
-.btn-reach-done:active { background-color: #28a745; }
+.analog-action-row { display: flex; align-items: stretch; gap: 8px; margin-top: 6px; }
+.analog-qty-input { width: 82px; height: 36px; margin-bottom: 0; padding: 0 6px; font-size: 15px; font-weight: 600; letter-spacing: 0; text-align: center; border: 1px solid #c7c7cc; border-radius: 6px; background: #ffffff; }
+.btn-analog-claim { width: 112px; height: 36px; padding: 0 10px; color: white; border: none; border-radius: 6px; font-weight: bold; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 
 /* Блок минимальной складской статистики */
-.stats-card { background: #f8f9fa; border: 1px solid #e5e5ea; border-radius: 10px; padding: 14px; margin-bottom: 14px; }
-.stats-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-.stats-title { font-size: 14px; font-weight: bold; color: #1c1c1e; }
-.btn-stats-refresh { background: #007aff; color: white; border: none; border-radius: 6px; padding: 6px 10px; font-size: 12px; font-weight: bold; cursor: pointer; }
-.btn-stats-refresh:active { background: #0056b3; }
-.stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
-.stat-tile { background: white; border: 1px solid #e5e5ea; border-radius: 8px; padding: 10px; }
-.stat-tile-label { font-size: 11px; color: #8e8e93; text-transform: uppercase; font-weight: 600; }
-.stat-tile-value { font-size: 18px; font-weight: 800; color: #1c1c1e; margin-top: 2px; }
-.stat-tile-sub { font-size: 12px; color: #3a3a3c; margin-top: 3px; }
-.stats-zones-list { background: white; border: 1px solid #e5e5ea; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
-.stats-zone-row { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; border-bottom: 1px solid #f2f2f7; }
+.stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; margin-bottom: 8px; }
+.stat-tile { background: #ffffff; border: 1px solid #e5e5ea; border-radius: 8px; padding: 9px; }
+.stat-tile-label { font-size: 10px; color: #8e8e93; text-transform: uppercase; font-weight: 700; }
+.stat-tile-value { font-size: 17px; font-weight: 800; color: #1c1c1e; margin-top: 2px; }
+.stat-tile-sub { font-size: 11px; color: #3a3a3c; margin-top: 2px; }
+.stats-zones-list { background: #ffffff; border: 1px solid #e5e5ea; border-radius: 8px; padding: 8px 10px; font-size: 12px; }
+.stats-zone-row { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; border-bottom: 1px solid #f2f2f7; }
 .stats-zone-row:last-child { border-bottom: none; }
 
-/* Стили вкладки Чата смен */
-.chat-container { display: none; flex-direction: column; gap: 10px; }
-.chat-list { max-height: 400px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 4px; }
-.chat-msg { background-color: #f8f9fa; border: 1px solid #e5e5ea; border-left: 4px solid #007aff; border-radius: 8px; padding: 10px 12px; font-size: 14px; line-height: 1.4; }
-.chat-msg.urgent { border-left-color: #ff3b30; background-color: #fff5f5; }
-.chat-msg-header { display: flex; justify-content: space-between; font-size: 11px; color: #8e8e93; margin-bottom: 4px; font-weight: 600; }
-.chat-msg-text { color: #1c1c1e; }
-.btn-chat-jump { background-color: #e5e5ea; border: none; border-radius: 6px; padding: 5px 10px; font-size: 12px; font-weight: bold; color: #007aff; cursor: pointer; margin-top: 6px; display: inline-block; }
-
-/* Стили вкладки Настроек */
-.settings-container { display: none; flex-direction: column; gap: 12px; }
-.setting-item { display: flex; justify-content: space-between; align-items: center; background-color: #f8f9fa; border: 1px solid #e5e5ea; border-radius: 10px; padding: 14px; gap: 12px; }
-.setting-info { display: flex; flex-direction: column; gap: 4px; }
-.setting-title { font-size: 15px; font-weight: bold; color: #1c1c1e; }
-.setting-desc { font-size: 12px; color: #666; line-height: 1.3; }
-.switch { position: relative; display: inline-block; width: 48px; height: 28px; flex-shrink: 0; }
-.switch input { opacity: 0; width: 0; height: 0; }
-.slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #ccc; transition: .3s; border-radius: 28px; }
-.slider:before { position: absolute; content: ""; height: 22px; width: 22px; left: 3px; bottom: 3px; background-color: white; transition: .3s; border-radius: 50%; box-shadow: 0 2px 4px rgba(0,0,0,0.2); }
-input:checked + .slider { background-color: #34c759; }
-input:checked + .slider:before { transform: translateX(20px); }
-
-/* Плашка версии */
-.app-version-footer { margin-top: 14px; text-align: center; font-size: 11px; color: #8e8e93; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; padding: 6px 12px; border-radius: 8px; }
-.app-version-footer:active { background-color: #e5e5ea; }
-
-/* Модальное окно журнала версий */
-.modal-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.55); z-index: 9999; display: none; align-items: center; justify-content: center; padding: 15px; }
-.modal-card { background: white; width: 100%; max-width: 460px; max-height: 82vh; border-radius: 14px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.25); }
-.modal-header { padding: 14px 16px; background: #f8f9fa; border-bottom: 1px solid #e5e5ea; display: flex; justify-content: space-between; align-items: center; }
-.modal-title { font-size: 16px; font-weight: bold; color: #1c1c1e; }
-.modal-close { background: #e5e5ea; border: none; border-radius: 50%; width: 28px; height: 28px; font-size: 14px; font-weight: bold; color: #3a3a3c; cursor: pointer; }
-.modal-body { padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
-.changelog-item { border-left: 3px solid #007aff; padding-left: 10px; }
-.changelog-ver { font-size: 13px; font-weight: bold; color: #007aff; }
-.changelog-date { font-size: 11px; color: #8e8e93; font-weight: normal; margin-left: 6px; }
-.changelog-name { font-size: 14px; font-weight: 600; color: #1c1c1e; margin-top: 2px; }
-.changelog-desc { font-size: 12px; color: #555; margin-top: 3px; line-height: 1.4; }
+.error { color: #ff3b30; background: #ffe5e5; padding: 12px; border-radius: 8px; margin-top: 15px; display: none; text-align: center; font-size: 14px; }
+.version-tag { display: block; width: 100%; border: none; background: transparent; text-align: center; font-size: 12px; color: #636366; margin-top: 25px; font-weight: 600; letter-spacing: 0.5px; text-transform: lowercase; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; cursor: pointer; padding: 8px; border-radius: 6px; transition: background-color 0.2s; }
+.version-tag:active { background-color: #f2f2f7; }
+.changelog-drawer { display: none; margin-top: 12px; padding: 14px; background: #f8f9fa; border: 1px solid #e5e5ea; border-radius: 10px; max-height: 360px; overflow-y: auto; text-align: left; }
+.changelog-item { padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px dashed #d1d1d6; font-size: 12px; line-height: 1.4; }
+.changelog-item:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
