@@ -10,6 +10,7 @@ const ASSETS_TO_CACHE = [
     './search.js',
     './claims.js',
     './chat.js',
+    './sw-init.js',
     './address-drum.js',
     './changelog.js',
     './manifest.json',
