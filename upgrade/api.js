@@ -1,4 +1,4 @@
-// === УПРАВЛЕНИЕ ЗНАЧКОМ КАНАЛА СВЯЗИ ===
+// === УПРАВЛЕНИЕ ЗНАЧКОМ КАНАЛА СВЯЗИ В СТРОКЕ МЕТАДАННЫХ ===
 function updateConnectionBadge(state) {
     const badge = document.getElementById("connBadge");
     if (!badge) return;
@@ -39,8 +39,7 @@ async function gasFetch(action, params = {}, options = {}) {
 
     const fetchOptions = {
         method: method.toUpperCase(),
-        redirect: "follow",
-        credentials: "omit"
+        redirect: "follow"
     };
 
     if (fetchOptions.method === "POST" && body) {
@@ -85,7 +84,7 @@ async function supabaseFetch(url, options = {}) {
         isUserAction = false,
         maxProxyRetries = 2,
         directTimeoutMs = 1200,
-        proxyTimeoutMs = 8000,
+        proxyTimeoutMs = 10000,
         ...fetchOpts
     } = options;
 
@@ -116,8 +115,7 @@ async function supabaseFetch(url, options = {}) {
 
     const proxyFetchOptions = {
         method: method === "GET" ? "GET" : "POST",
-        redirect: "follow",
-        credentials: "omit"
+        redirect: "follow"
     };
 
     if (method !== "GET" && fetchOpts.body) {
@@ -177,29 +175,31 @@ function getSupabaseHeaders(prefer = "") {
     return h;
 }
 
-function getMoscowTimeParts() {
+function getMoscowNowParts() {
     const now = new Date();
-    const dateFormatter = new Intl.DateTimeFormat("en-CA", {
+    const formatter = new Intl.DateTimeFormat("en-CA", {
         timeZone: "Europe/Moscow",
         year: "numeric",
         month: "2-digit",
-        day: "2-digit"
-    });
-    const timeFormatter = new Intl.DateTimeFormat("en-GB", {
-        timeZone: "Europe/Moscow",
+        day: "2-digit",
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
         hour12: false
     });
-    const dateStr = dateFormatter.format(now);
-    const timeStr = timeFormatter.format(now);
-    return { dateStr, timeStr, timestamp: Date.parse(`${dateStr}T${timeStr}+03:00`) };
+    const parts = formatter.formatToParts(now);
+    const map = {};
+    parts.forEach(p => { map[p.type] = p.value; });
+    const hour = map.hour === "24" ? "00" : map.hour;
+    const dateStr = `${map.year}-${map.month}-${map.day}`;
+    const timeStr = `${hour}:${map.minute}:${map.second}`;
+    const timestamp = Date.parse(`${dateStr}T${timeStr}+03:00`);
+    return { dateStr, timeStr, timestamp };
 }
 
-function escapeHtml(str) {
-    if (str === null || str === undefined) return "";
-    return String(str)
+function escapeHtml(string) {
+    if (string === null || string === undefined) return "";
+    return String(string)
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
@@ -207,55 +207,55 @@ function escapeHtml(str) {
         .replace(/'/g, "&#39;");
 }
 
-function formatDate(dateStr) {
-    if (!dateStr) return "—";
-    const parts = String(dateStr).split("T")[0].split("-");
-    if (parts.length === 3) {
-        return `${parts[2]}.${parts[1]}.${parts[0]}`;
-    }
-    return dateStr;
-}
-
-function playBeep(type) {
+function playErrorBeep() {
     try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return;
-        const ctx = new AudioCtx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-
-        if (type === "success") {
-            osc.type = "sine";
-            osc.frequency.setValueAtTime(880, ctx.currentTime);
-            osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.12);
-            gain.gain.setValueAtTime(0.18, ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
-            osc.start();
-            osc.stop(ctx.currentTime + 0.19);
-        } else if (type === "notify") {
-            osc.type = "triangle";
-            osc.frequency.setValueAtTime(660, ctx.currentTime);
-            osc.frequency.setValueAtTime(880, ctx.currentTime + 0.12);
-            gain.gain.setValueAtTime(0.2, ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.32);
-            osc.start();
-            osc.stop(ctx.currentTime + 0.33);
-        } else if (type === "alert") {
-            osc.type = "sawtooth";
-            osc.frequency.setValueAtTime(440, ctx.currentTime);
-            osc.frequency.setValueAtTime(330, ctx.currentTime + 0.18);
-            gain.gain.setValueAtTime(0.22, ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.42);
-            osc.start();
-            osc.stop(ctx.currentTime + 0.44);
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        function beep(delay, duration, frequency) {
+            setTimeout(() => {
+                const oscillator = audioCtx.createOscillator();
+                const gainNode = audioCtx.createGain();
+                oscillator.type = "sine";
+                oscillator.frequency.value = frequency;
+                gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                oscillator.connect(gainNode);
+                gainNode.connect(audioCtx.destination);
+                oscillator.start();
+                setTimeout(() => oscillator.stop(), duration);
+            }, delay);
         }
+        beep(0, 120, 850);
+        beep(200, 120, 850);
     } catch (_) {}
 }
 
-function triggerHaptic(pattern) {
+function playNotificationSound() {
+    try {
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const pattern = [[587, 0.08, 0.03], [587, 0.08, 0.03], [880, 0.40, 0]];
+        triggerVibration(150);
+
+        pattern.forEach((note, index) => {
+            const frequency = note[0];
+            const duration = note[1] * 1000;
+            const delay = pattern.slice(0, index).reduce((acc, curr) => acc + (curr[1] + curr[2]) * 1000, 0);
+
+            setTimeout(() => {
+                const oscillator = audioCtx.createOscillator();
+                const gainNode = audioCtx.createGain();
+                oscillator.type = "sine";
+                oscillator.frequency.value = frequency;
+                gainNode.gain.setValueAtTime(1.0, audioCtx.currentTime);
+                oscillator.connect(gainNode);
+                gainNode.connect(audioCtx.destination);
+                oscillator.start();
+                setTimeout(() => oscillator.stop(), duration);
+            }, delay);
+        });
+    } catch (_) {}
+}
+
+function triggerVibration(duration) {
     if (navigator.vibrate) {
-        try { navigator.vibrate(pattern); } catch (_) {}
+        try { navigator.vibrate(duration); } catch (_) {}
     }
 }
