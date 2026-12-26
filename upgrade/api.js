@@ -39,7 +39,8 @@ async function gasFetch(action, params = {}, options = {}) {
 
     const fetchOptions = {
         method: method.toUpperCase(),
-        redirect: "follow"
+        redirect: "follow",
+        credentials: "omit"
     };
 
     if (fetchOptions.method === "POST" && body) {
@@ -115,7 +116,8 @@ async function supabaseFetch(url, options = {}) {
 
     const proxyFetchOptions = {
         method: method === "GET" ? "GET" : "POST",
-        redirect: "follow"
+        redirect: "follow",
+        credentials: "omit"
     };
 
     if (method !== "GET" && fetchOpts.body) {
