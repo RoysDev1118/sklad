@@ -1,204 +1,304 @@
-// === ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК (ПОИСК / ЧАТ / НАСТРОЙКИ) ===
+let activeTab = "search";
+let lastSeenMessageId = parseInt(localStorage.getItem("wms_last_msg_id") || "0", 10);
+let lastSoundedMessageId = lastSeenMessageId;
+
+// === ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК ===
 function switchTab(tabName) {
-    const searchSection = document.getElementById("searchWorkspace");
-    const chatSection = document.getElementById("chatWorkspace");
-    const settingsSection = document.getElementById("settingsWorkspace");
+    if (typeof hideChangelogDrawer === "function") hideChangelogDrawer();
+    activeTab = tabName;
+    const searchBtn = document.getElementById("tabSearchBtn");
+    const chatBtn = document.getElementById("tabChatBtn");
+    const settingsBtn = document.getElementById("tabSettingsBtn");
 
-    const tabSearch = document.getElementById("tabSearch");
-    const tabChat = document.getElementById("tabChat");
-    const tabSettings = document.getElementById("tabSettings");
+    const searchSection = document.getElementById("searchSection");
+    const chatSection = document.getElementById("chatSection");
+    const settingsSection = document.getElementById("settingsSection");
 
-    searchSection.style.display = (tabName === "search") ? "block" : "none";
-    chatSection.style.display = (tabName === "chat") ? "flex" : "none";
-    settingsSection.style.display = (tabName === "settings") ? "flex" : "none";
+    [searchBtn, chatBtn, settingsBtn].forEach(btn => {
+        if (btn) {
+            btn.style.background = "#e5e5ea";
+            btn.style.color = "#1c1c1e";
+        }
+    });
 
-    tabSearch.classList.toggle("active", tabName === "search");
-    tabChat.classList.toggle("active", tabName === "chat");
-    tabSettings.classList.toggle("active", tabName === "settings");
+    if (searchSection) searchSection.style.display = "none";
+    if (chatSection) chatSection.style.display = "none";
+    if (settingsSection) settingsSection.style.display = "none";
 
     if (tabName === "chat") {
-        markAllChatMessagesRead();
-    }
-    if (tabName === "settings") {
-        syncSettingsCheckboxes();
-    }
-}
-
-// === ЧАТ СМЕН И УВЕДОМЛЕНИЯ ===
-function startChatPolling() {
-    fetchNewMessages();
-    if (window.AppState.chatPollInterval) clearInterval(window.AppState.chatPollInterval);
-    window.AppState.chatPollInterval = setInterval(fetchNewMessages, 8000);
-}
-
-function stopChatPolling() {
-    if (window.AppState.chatPollInterval) {
-        clearInterval(window.AppState.chatPollInterval);
-        window.AppState.chatPollInterval = null;
+        if (chatBtn) { chatBtn.style.background = "#007aff"; chatBtn.style.color = "white"; }
+        if (chatSection) chatSection.style.display = "block";
+        if (typeof stopCamera === "function") stopCamera();
+        markAllMessagesAsRead();
+    } else if (tabName === "settings") {
+        if (settingsBtn) { settingsBtn.style.background = "#007aff"; settingsBtn.style.color = "white"; }
+        if (settingsSection) settingsSection.style.display = "block";
+        if (typeof stopCamera === "function") stopCamera();
+    } else {
+        if (searchBtn) { searchBtn.style.background = "#007aff"; searchBtn.style.color = "white"; }
+        if (searchSection) searchSection.style.display = "block";
     }
 }
 
-async function sendSystemChatMessage(targetRole, text, address = "") {
-    try {
-        const url = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/wms_messages`;
-        await supabaseFetch(url, {
-            method: "POST",
-            headers: getSupabaseHeaders("return=minimal"),
-            body: JSON.stringify({
-                target_role: targetRole,
-                text: text,
-                trigger_by: window.AppState.currentPickerName || "Система",
-                address: address
-            }),
-            isUserAction: false
-        });
-    } catch (_) {}
+// === УПРАВЛЕНИЕ ФОНОВЫМ ОПРОСОМ ЧАТА ===
+function manageChatPolling() {
+    const role = window.AppState.currentPickerRole;
+    const wantsRestNotify = (role === "ЗавСклад" && localStorage.getItem("wms_mgr_rest_notify") === "true" && localStorage.getItem("wms_mgr_notify") !== "false");
+    const shouldPoll = (window.AppState.pickerStatus === "работаю") || wantsRestNotify;
+
+    if (shouldPoll) {
+        if (!window.AppState.chatPollInterval) {
+            fetchNewMessages();
+            window.AppState.chatPollInterval = setInterval(fetchNewMessages, 5000);
+        }
+    } else {
+        if (window.AppState.chatPollInterval) {
+            clearInterval(window.AppState.chatPollInterval);
+            window.AppState.chatPollInterval = null;
+        }
+        const badge = document.getElementById("chatBadge");
+        if (badge) badge.style.display = "none";
+    }
 }
 
-function isMessageRelevantForMe(msg) {
+// === ГЛУБИНА ИСТОРИИ ЧАТА ИЗ v1.9.0 (24ч для кладовщиков/карщиков, 72ч для операторов/ЗавСклада) ===
+function getChatTimeLimitIso() {
+    const role = window.AppState.currentPickerRole;
+    if (role === "Кладовщик" || role === "Карщик") {
+        return new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    }
+    return new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString();
+}
+
+// === ПОЛУЧЕНИЕ И ФИЛЬТРАЦИЯ СООБЩЕНИЙ ===
+async function fetchNewMessages() {
     const role = window.AppState.currentPickerRole;
     const myName = window.AppState.currentPickerName;
-    const target = String(msg.target_role || "").trim();
+    const wantsRestNotify = (role === "ЗавСклад" && localStorage.getItem("wms_mgr_rest_notify") === "true" && localStorage.getItem("wms_mgr_notify") !== "false");
+    if (!myName || (window.AppState.pickerStatus !== "работаю" && !wantsRestNotify)) return;
 
-    if (target === "Все") return true;
-    if (target === myName) return true;
-    if (target === role) return true;
-    if (target === "Операторы и Руководство" && (role === "Оператор" || role === "ЗавСклад")) return true;
-    return false;
-}
-
-async function fetchNewMessages() {
-    if (!window.AppState.isAuthorized || window.AppState.isDemoMode) return;
+    if ((role === "Карщик" || role === "ЗавСклад") && typeof loadReachTasks === "function") {
+        loadReachTasks();
+    }
 
     try {
-        const sinceIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-        const url = `${window.APP_CONFIG.SUPABASE_URL}/rest/v1/wms_messages?created_at=gte.${encodeURIComponent(sinceIso)}&order=id.desc&limit=60`;
-        const res = await supabaseFetch(url, {
+        const timeLimit = getChatTimeLimitIso();
+        const response = await supabaseFetch(`${window.APP_CONFIG.SUPABASE_URL}/rest/v1/wms_messages?created_at=gt.${timeLimit}&order=id.desc`, {
             headers: getSupabaseHeaders(),
             isUserAction: false
         });
-        if (!res.ok) return;
+        const messages = await response.json();
+        if (!messages || messages.length === 0) {
+            renderChatMessages([]);
+            return;
+        }
 
-        const allMsgs = await res.json();
-        const myMsgs = allMsgs.filter(isMessageRelevantForMe);
+        const showOwnClaims = localStorage.getItem("wms_picker_own_claims") === "true";
 
-        renderChatList(myMsgs);
+        const filtered = messages.filter(function(msg) {
+            const tRole = msg.target_role || "";
 
-        const lastSeenId = parseInt(localStorage.getItem(window.APP_CONFIG.STORAGE_KEYS.LAST_SEEN_MSG) || "0", 10);
-        const unreadMsgs = myMsgs.filter(m => m.id > lastSeenId && m.trigger_by !== window.AppState.currentPickerName);
-
-        const isChatOpen = document.getElementById("chatWorkspace").style.display === "flex";
-        const badge = document.getElementById("chatUnreadBadge");
-
-        if (isChatOpen && myMsgs.length > 0) {
-            markAllChatMessagesRead(myMsgs[0].id);
-        } else if (badge) {
-            if (unreadMsgs.length > 0) {
-                badge.textContent = unreadMsgs.length;
-                badge.style.display = "inline-block";
-            } else {
-                badge.style.display = "none";
+            if (tRole.startsWith("Отмена для:")) {
+                const targetUser = tRole.split(":").slice(1).join(":").trim();
+                if (targetUser === myName) return true;
+                if (role === "Оператор") return true;
+                if (role === "ЗавСклад") {
+                    const mgrNotify = document.getElementById("managerNotifyToggle") ? document.getElementById("managerNotifyToggle").checked : true;
+                    return mgrNotify;
+                }
+                return showOwnClaims && msg.trigger_by === myName;
             }
-        }
 
-        // Звук и пуш только на реально новые сообщения после первой загрузки
-        if (!window.AppState.isFirstChatLoad && myMsgs.length > 0) {
-            const newest = myMsgs[0];
-            if (newest.id > window.AppState.lastKnownMsgId && newest.trigger_by !== window.AppState.currentPickerName) {
-                const isUrgent = String(newest.text || "").includes("ОТМЕНА");
-                playBeep(isUrgent ? "alert" : "notify");
-                triggerHaptic(isUrgent ? [250, 100, 250] : 120);
-                showDesktopPush("💬 Сообщение склада", newest.text);
+            if (showOwnClaims && msg.trigger_by === myName) {
+                return true;
             }
-        }
 
-        if (myMsgs.length > 0) {
-            window.AppState.lastKnownMsgId = Math.max(window.AppState.lastKnownMsgId, myMsgs[0].id);
-        }
-        window.AppState.isFirstChatLoad = false;
-    } catch (_) {}
+            if (role === "Кладовщик") {
+                return tRole === "all";
+            }
+
+            if (role === "Карщик") {
+                return tRole === "all" || tRole === "Запрос карщику" || tRole === "Отмена запроса карщику";
+            }
+
+            if (role === "Оператор") {
+                return tRole === "all" ||
+                       tRole === "Операторы и Руководство" ||
+                       tRole === "Запрос карщику" ||
+                       tRole === "Снятие выполнено" ||
+                       tRole === "Отмена запроса карщику";
+            }
+
+            if (role === "ЗавСклад") {
+                const isNotifyEnabled = document.getElementById("managerNotifyToggle") ? document.getElementById("managerNotifyToggle").checked : true;
+                if (!isNotifyEnabled && tRole !== "all") return false;
+                return true;
+            }
+
+            return false;
+        });
+
+        renderChatMessages(filtered);
+    } catch (err) {
+        console.error("Ошибка обновления чата:", err);
+    }
 }
 
-function renderChatList(messages) {
-    const listEl = document.getElementById("chatMessagesList");
-    if (!listEl) return;
+// === ОТРИСОВКА ЛЕНТЫ СООБЩЕНИЙ ===
+function renderChatMessages(messages) {
+    const container = document.getElementById("chatMessagesContainer");
+    const badge = document.getElementById("chatBadge");
+    const myName = window.AppState.currentPickerName;
+    if (!container) return;
 
-    if (!messages || messages.length === 0) {
-        listEl.innerHTML = `<div style="text-align: center; color: #8e8e93; font-size: 13px; padding: 20px;">За последние 24 часа сообщений нет</div>`;
+    if (messages.length === 0) {
+        container.innerHTML = '<div style="text-align: center; color: #8e8e93; font-style: italic; font-size: 13px; padding: 20px;">Нет доступных сообщений</div>';
+        if (badge) badge.style.display = "none";
         return;
     }
 
-    listEl.innerHTML = messages.map(m => {
-        const timeFormatted = new Date(m.created_at).toLocaleTimeString("ru-RU", {
-            timeZone: "Europe/Moscow",
-            hour: "2-digit",
-            minute: "2-digit"
-        });
-        const isUrgent = String(m.text || "").includes("ОТМЕНА") || String(m.text || "").includes("ВРУЧНУЮ");
-        const jumpBtn = m.address
-            ? `<br><button type="button" class="btn-chat-jump" onclick="jumpFromChatToAddress('${escapeHtml(m.address)}')">🔎 Открыть ${escapeHtml(m.address)}</button>`
-            : "";
+    const foreignUnread = messages.filter(function(m) {
+        return m.id > lastSeenMessageId && m.trigger_by !== myName;
+    });
 
-        return `
-            <div class="chat-msg ${isUrgent ? "urgent" : ""}">
-                <div class="chat-msg-header">
-                    <span>${escapeHtml(m.trigger_by || "Система")} → ${escapeHtml(m.target_role || "Все")}</span>
-                    <span>${timeFormatted} МСК</span>
-                </div>
-                <div class="chat-msg-text">${escapeHtml(m.text)}${jumpBtn}</div>
-            </div>
-        `;
-    }).join("");
+    const maxIdInList = Math.max.apply(Math, messages.map(function(m) { return m.id; }));
+    if (foreignUnread.length === 0 && maxIdInList > lastSeenMessageId) {
+        lastSeenMessageId = maxIdInList;
+        localStorage.setItem("wms_last_msg_id", maxIdInList);
+    }
+
+    if (foreignUnread.length > 0) {
+        const maxForeignId = Math.max.apply(Math, foreignUnread.map(function(m) { return m.id; }));
+        if (maxForeignId > lastSoundedMessageId) {
+            lastSoundedMessageId = maxForeignId;
+            playNotificationSound();
+
+            const isDesktop = (window.innerWidth > 768);
+            if (isDesktop && "Notification" in window && Notification.permission === "granted") {
+                const freshMsg = foreignUnread.find(function(m) { return m.id === maxForeignId; });
+                if (freshMsg) {
+                    new Notification("📦 Складской поиск+", {
+                        body: freshMsg.text,
+                        icon: "../icon.png"
+                    });
+                }
+            }
+        }
+
+        if (activeTab === "chat") {
+            lastSeenMessageId = maxIdInList;
+            localStorage.setItem("wms_last_msg_id", maxIdInList);
+        }
+    }
+
+    if (foreignUnread.length > 0 && activeTab !== "chat") {
+        if (badge) {
+            badge.innerText = foreignUnread.length;
+            badge.style.display = "block";
+        }
+    } else if (activeTab === "chat") {
+        if (badge) badge.style.display = "none";
+    }
+
+    container.innerHTML = "";
+    const storedReadId = parseInt(localStorage.getItem("wms_last_msg_id") || "0", 10);
+
+    messages.forEach(function(msg) {
+        const dateObj = new Date(msg.created_at);
+        const dateStr = dateObj.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" });
+        const timeStr = dateObj.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        const isOwn = (msg.trigger_by === myName);
+        const isUrgentCancel = (msg.target_role || "").startsWith("Отмена для:");
+        const isReachReq = (msg.target_role === "Запрос карщику");
+
+        const isRead = isOwn || (msg.id <= storedReadId);
+        const opacityStyle = isRead ? "opacity: 0.78;" : "border-right: 3px solid #007aff; font-weight: 500;";
+
+        let borderLeftStyle = "border-left: 4px solid #8e8e93;";
+        if (isOwn) {
+            borderLeftStyle = "border-left: 4px solid #34c759; background: #f2fbf4;";
+        } else if (isUrgentCancel) {
+            borderLeftStyle = "border-left: 4px solid #ff3b30; background: #fef2f2;";
+        } else if (isReachReq) {
+            borderLeftStyle = "border-left: 4px solid #f59e0b; background: #fffbeb;";
+        }
+
+        const roleLabel = isOwn
+            ? '<span style="color:#248a3d; font-weight:bold;">📋 Мое действие</span>'
+            : '<span style="color:#5856d6;">' + escapeHtml(msg.target_role) + "</span>";
+
+        container.innerHTML += '<div class="result-card" style="margin-top: 0; padding: 10px; ' + borderLeftStyle + " " + opacityStyle + '">' +
+            '<div style="display: flex; justify-content: space-between; font-size: 11px; color: #8e8e93; margin-bottom: 4px;">' +
+                "<span>⏱️ " + dateStr + " " + timeStr + " | От: " + escapeHtml(msg.trigger_by) + "</span>" +
+                roleLabel +
+            "</div>" +
+            '<div style="font-size: 14px; color: #1c1c1e;">' + escapeHtml(msg.text) + "</div>" +
+        "</div>";
+    });
 }
 
-function markAllChatMessagesRead(explicitMaxId = null) {
-    const maxId = explicitMaxId || window.AppState.lastKnownMsgId;
-    if (maxId > 0) {
-        localStorage.setItem(window.APP_CONFIG.STORAGE_KEYS.LAST_SEEN_MSG, String(maxId));
-    }
-    const badge = document.getElementById("chatUnreadBadge");
+function markAllMessagesAsRead() {
+    const badge = document.getElementById("chatBadge");
     if (badge) badge.style.display = "none";
+
+    const timeLimit = getChatTimeLimitIso();
+    supabaseFetch(`${window.APP_CONFIG.SUPABASE_URL}/rest/v1/wms_messages?created_at=gt.${timeLimit}&order=id.desc&limit=1`, {
+        headers: getSupabaseHeaders(),
+        isUserAction: false
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data && data.length > 0) {
+            const maxId = data[0].id;
+            localStorage.setItem("wms_last_msg_id", maxId);
+            lastSeenMessageId = maxId;
+        }
+        fetchNewMessages();
+    })
+    .catch(err => console.error("Ошибка при отметке сообщений:", err));
 }
 
-function jumpFromChatToAddress(addr) {
-    switchTab("search");
-    jumpToSearch(addr);
-}
+// === ПЕРЕКЛЮЧАТЕЛИ НАСТРОЕК РУКОВОДИТЕЛЯ И КЛАДОВЩИКА ===
+function toggleManagerNotifications() {
+    const mainToggle = document.getElementById("managerNotifyToggle");
+    const restToggle = document.getElementById("managerRestNotifyToggle");
+    const restLabel = document.getElementById("managerRestNotifyLabel");
 
-// === НАСТРОЙКИ И PUSH-УВЕДОМЛЕНИЯ НА ПК ===
-function syncSettingsCheckboxes() {
-    const cbDefects = document.getElementById("settingShowDefects");
-    const cbBoss = document.getElementById("settingBossOffshift");
-    const cbSelfChat = document.getElementById("settingSelfChat");
-    const bossRow = document.getElementById("bossOffshiftSettingRow");
+    localStorage.setItem("wms_mgr_notify", mainToggle.checked);
 
-    if (cbDefects) cbDefects.checked = (localStorage.getItem(window.APP_CONFIG.STORAGE_KEYS.SHOW_DEFECTS) === "true");
-    if (cbSelfChat) cbSelfChat.checked = (localStorage.getItem(window.APP_CONFIG.STORAGE_KEYS.SELF_CHAT) === "true");
-
-    if (bossRow) {
-        bossRow.style.display = (window.AppState.currentPickerRole === "ЗавСклад") ? "flex" : "none";
+    if (mainToggle.checked) {
+        restToggle.disabled = false;
+        restLabel.style.opacity = "1";
+        restLabel.style.cursor = "pointer";
+    } else {
+        restToggle.disabled = true;
+        restToggle.checked = false;
+        localStorage.setItem("wms_mgr_rest_notify", "false");
+        restLabel.style.opacity = "0.5";
+        restLabel.style.cursor = "not-allowed";
     }
-    if (cbBoss) {
-        cbBoss.checked = (localStorage.getItem(window.APP_CONFIG.STORAGE_KEYS.BOSS_OFFSHIFT) === "true");
-    }
+
+    manageChatPolling();
+    fetchNewMessages();
 }
 
-function toggleSetting(keyName, checkboxEl) {
-    localStorage.setItem(keyName, checkboxEl.checked ? "true" : "false");
-    triggerHaptic(25);
+function toggleManagerRestNotifications() {
+    const restToggle = document.getElementById("managerRestNotifyToggle");
+    localStorage.setItem("wms_mgr_rest_notify", restToggle.checked);
+    manageChatPolling();
 }
 
-function requestDesktopNotificationPermission() {
-    if ("Notification" in window && Notification.permission === "default") {
-        try { Notification.requestPermission(); } catch (_) {}
+function togglePickerOwnClaims() {
+    const ownToggle = document.getElementById("pickerOwnClaimsToggle");
+    if (ownToggle) {
+        localStorage.setItem("wms_picker_own_claims", ownToggle.checked);
     }
+    fetchNewMessages();
 }
 
-function showDesktopPush(title, bodyText) {
-    if (!window.AppState.isDesktopMode) return;
-    if ("Notification" in window && Notification.permission === "granted") {
-        try {
-            new Notification(title, { body: bodyText, icon: "../icon.png" });
-        } catch (_) {}
+document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && window.AppState.currentPickerName && !window.AppState.isDemoMode) {
+        fetchNewMessages();
+        if (typeof loadReachTasks === "function") loadReachTasks();
     }
-}
+});
